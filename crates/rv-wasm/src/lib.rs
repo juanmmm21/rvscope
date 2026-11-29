@@ -53,6 +53,12 @@ pub fn cache_options() -> Result<JsValue, JsError> {
     to_js(&Session::cache_options())
 }
 
+/// Direcciones y tamaños de LEDs, interruptores y pantalla (`DeviceMap`).
+#[wasm_bindgen(js_name = deviceMap)]
+pub fn device_map() -> Result<JsValue, JsError> {
+    to_js(&Session::device_map())
+}
+
 /// `None` se convierte en `null` y los mapas en objetos planos, como en JSON: así los tipos
 /// de TypeScript son simples y una instantánea se puede guardar tal cual.
 fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsError> {
@@ -136,6 +142,18 @@ impl Simulator {
     #[wasm_bindgen(js_name = closeInput)]
     pub fn close_input(&mut self) -> Result<(), JsError> {
         self.session.close_input().map_err(js_error)
+    }
+
+    /// Mueve los interruptores (un bit por interruptor); se apunta para el paso atrás.
+    #[wasm_bindgen(js_name = setSwitches)]
+    pub fn set_switches(&mut self, switches: u16) {
+        self.session.set_switches(switches);
+    }
+
+    /// Pantalla de píxeles en RGBA, fila a fila, como `Uint8Array` listo para un `ImageData`;
+    /// aparte de `snapshot` porque solo hace falta con su panel a la vista.
+    pub fn display(&self) -> Result<Vec<u8>, JsError> {
+        self.session.display().map_err(js_error)
     }
 
     /// Segmentos del mapa de memoria (`Region[]`).

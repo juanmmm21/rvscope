@@ -5,14 +5,16 @@
 //! El paso atrás no guarda un deshacer por instrucción: guarda una copia de la máquina cada
 //! `interval` pasos y vuelve re-ejecutando desde la copia más cercana (ADR 0001). La ejecución
 //! es determinista, así que basta con recordar cuántos pasos se dieron y en qué momento llegó
-//! cada entrada de la consola.
+//! cada entrada de la consola o se movió cada interruptor (ADR 0005).
 
 use rv_asm::{AsmError, DIRECTIVES, MODIFIERS, Program};
 use rv_core::{
-    Cache, CacheAccess, CacheConfig, CacheConfigError, CacheStats, CacheSystem, DataAccess, Halt,
-    HistoryPoint, MAX_LINE_BYTES, MAX_SETS, MAX_WAYS, MIN_LINE_BYTES, Machine, MapError, Model,
-    PipelineTrace, PipelineView, Processor, Region, RegisterWrite, Replacement, Retired, SlotState,
-    Stage, Stats, TraceCell, Trap, WritePolicy,
+    Cache, CacheAccess, CacheConfig, CacheConfigError, CacheStats, CacheSystem, DISPLAY_ADDRESS,
+    DISPLAY_HEIGHT, DISPLAY_WIDTH, DataAccess, DevicesState, Halt, HistoryPoint, LED_COUNT,
+    LEDS_ADDRESS, MAX_LINE_BYTES, MAX_SETS, MAX_WAYS, MIN_LINE_BYTES, Machine, MapError, Model,
+    PipelineTrace, PipelineView, Processor, Region, RegisterWrite, Replacement, Retired,
+    SWITCH_COUNT, SWITCHES_ADDRESS, SlotState, Stage, Stats, TraceCell, Trap, WritePolicy,
+    devices_state, display_rgba,
 };
 use rv_isa::{INSTRUCTIONS, Instruction, PSEUDO_INSTRUCTIONS, Reg, RegisterStyle};
 use serde::{Deserialize, Serialize};
@@ -143,6 +145,20 @@ pub struct Snapshot {
     pub can_step_back: bool,
     pub cycle: u64,
     pub stages: Vec<StageSnapshot>,
+    /// LEDs e interruptores; la pantalla se pide aparte con `display`.
+    pub devices: DevicesState,
+}
+
+/// Dónde está cada periférico y cuántos elementos tiene (ADR 0005), para la interfaz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct DeviceMap {
+    pub leds_address: u32,
+    pub led_count: u32,
+    pub switches_address: u32,
+    pub switch_count: u32,
+    pub display_address: u32,
+    pub display_width: u32,
+    pub display_height: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -366,6 +382,7 @@ struct InputEvent {
 enum InputKind {
     Text(String),
     Close,
+    Switches(u16),
 }
 
 /// Copia de la máquina justo después del paso `steps`, con las `inputs` primeras entradas ya
@@ -397,8 +414,15 @@ struct Loaded {
 }
 
 impl Loaded {
-    fn new(program: Program, model: Model, caches: CacheSystem) -> Result<Loaded, MapError> {
-        let machine = model.boot(&program)?;
+    /// Los interruptores están donde los dejó el usuario: reiniciar no los mueve.
+    fn new(
+        program: Program,
+        model: Model,
+        caches: CacheSystem,
+        switches: u16,
+    ) -> Result<Loaded, MapError> {
+        let mut machine = model.boot(&program)?;
+        machine.set_switches(switches);
         Ok(Loaded {
             checkpoints: vec![Checkpoint {
                 steps: 0,
@@ -514,11 +538,14 @@ impl Loaded {
 
     fn give_input(&mut self, kind: InputKind) {
         apply_input(&mut self.machine, &kind);
+        // Mover un interruptor no atiende a una `ecall` que espera texto.
+        if !matches!(kind, InputKind::Switches(_)) {
+            self.awaiting = false;
+        }
         self.inputs.push(InputEvent {
             at: self.steps,
             kind,
         });
-        self.awaiting = false;
     }
 
     fn breakpoint_hit(&self, breakpoints: &[u32]) -> Option<u32> {
@@ -549,6 +576,7 @@ fn apply_input(machine: &mut Machine, kind: &InputKind) {
     match kind {
         InputKind::Text(text) => machine.console_mut().push_input(text),
         InputKind::Close => machine.console_mut().close_input(),
+        InputKind::Switches(switches) => machine.set_switches(*switches),
     }
 }
 
@@ -560,6 +588,8 @@ pub struct Session {
     breakpoints: Vec<u32>,
     /// Cachés configuradas, vacías: cada programa cargado empieza con una copia.
     caches: CacheSystem,
+    /// Posición de los interruptores, que sobrevive a reiniciar y a cambiar de programa.
+    switches: u16,
 }
 
 impl Default for Session {
@@ -575,6 +605,7 @@ impl Session {
             loaded: None,
             breakpoints: Vec::new(),
             caches: CacheSystem::default(),
+            switches: 0,
         }
     }
 
@@ -651,7 +682,12 @@ impl Session {
                 })
                 .collect(),
         };
-        self.loaded = Some(Loaded::new(program, self.model, self.caches.clone())?);
+        self.loaded = Some(Loaded::new(
+            program,
+            self.model,
+            self.caches.clone(),
+            self.switches,
+        )?);
         Ok(report)
     }
 
@@ -660,7 +696,12 @@ impl Session {
         let model = Model::from_id(id).ok_or_else(|| SessionError::UnknownModel(id.to_owned()))?;
         self.model = model;
         if let Some(loaded) = self.loaded.take() {
-            self.loaded = Some(Loaded::new(loaded.program, model, self.caches.clone())?);
+            self.loaded = Some(Loaded::new(
+                loaded.program,
+                model,
+                self.caches.clone(),
+                self.switches,
+            )?);
         }
         Ok(())
     }
@@ -672,6 +713,7 @@ impl Session {
             loaded.program,
             self.model,
             self.caches.clone(),
+            self.switches,
         )?);
         Ok(())
     }
@@ -724,6 +766,36 @@ impl Session {
     pub fn close_input(&mut self) -> Result<(), SessionError> {
         self.loaded_mut()?.give_input(InputKind::Close);
         Ok(())
+    }
+
+    /// Mueve los interruptores. Se puede sin programa (se aplican al cargarlo) y también con la
+    /// máquina parada; si hay programa, el cambio se apunta en el paso actual.
+    pub fn set_switches(&mut self, switches: u16) {
+        self.switches = switches;
+        if let Some(loaded) = self.loaded.as_mut() {
+            loaded.give_input(InputKind::Switches(switches));
+        }
+    }
+
+    pub fn switches(&self) -> u16 {
+        self.switches
+    }
+
+    pub fn device_map() -> DeviceMap {
+        DeviceMap {
+            leds_address: LEDS_ADDRESS,
+            led_count: LED_COUNT,
+            switches_address: SWITCHES_ADDRESS,
+            switch_count: SWITCH_COUNT,
+            display_address: DISPLAY_ADDRESS,
+            display_width: DISPLAY_WIDTH,
+            display_height: DISPLAY_HEIGHT,
+        }
+    }
+
+    /// Pantalla en RGBA, fila a fila (`display_width` × `display_height` × 4 bytes).
+    pub fn display(&self) -> Result<Vec<u8>, SessionError> {
+        Ok(display_rgba(&self.loaded()?.machine.state().memory))
     }
 
     pub fn regions(&self) -> Result<Vec<Region>, SessionError> {
@@ -780,6 +852,7 @@ impl Session {
             can_step_back: loaded.steps > 0,
             cycle: view.cycle,
             stages: stage_snapshots(&loaded.program, view),
+            devices: devices_state(&state.memory),
         })
     }
 
@@ -854,6 +927,7 @@ impl Session {
                 loaded.program,
                 self.model,
                 self.caches.clone(),
+                self.switches,
             )?);
         }
         Ok(())
