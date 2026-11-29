@@ -26,6 +26,15 @@
       <div class="topbar-end">
         <button
           type="button"
+          id="programs-open"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+          aria-controls="programs"
+        >
+          Programas
+        </button>
+        <button
+          type="button"
           id="examples-open"
           aria-haspopup="dialog"
           aria-expanded="false"
@@ -301,6 +310,51 @@
         <div class="examples-actions">
           <button type="button" id="examples-replace" class="primary">Cargar el ejemplo</button>
           <button type="button" id="examples-back">Volver</button>
+        </div>
+      </div>
+    </dialog>
+    <dialog id="programs" class="examples programs" aria-labelledby="programs-title">
+      <div class="examples-head">
+        <h2 class="label" id="programs-title">Programas</h2>
+        <button type="button" id="programs-close" aria-keyshortcuts="Escape">Cerrar</button>
+      </div>
+      <div id="programs-main">
+        <form id="programs-save" class="programs-section">
+          <label class="label" for="programs-name">Guardar en este navegador</label>
+          <div class="programs-row">
+            <input
+              id="programs-name"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="60"
+              placeholder="Nombre, por ejemplo práctica 3"
+            />
+            <button type="submit">Guardar</button>
+          </div>
+        </form>
+        <div id="programs-list" class="programs-list"></div>
+        <div class="programs-section">
+          <label class="label" for="programs-link">Compartir con un enlace</label>
+          <p class="programs-hint">El código va dentro del enlace: no se sube a ningún sitio.</p>
+          <div class="programs-row">
+            <input id="programs-link" type="text" readonly spellcheck="false" />
+            <button type="button" id="programs-copy">Copiar enlace</button>
+          </div>
+        </div>
+        <p id="programs-status" class="programs-status" role="status"></p>
+      </div>
+      <div
+        id="programs-confirm"
+        class="examples-confirm"
+        role="group"
+        aria-labelledby="programs-confirm-text"
+        hidden
+      >
+        <p id="programs-confirm-text"></p>
+        <div class="examples-actions">
+          <button type="button" id="programs-accept"></button>
+          <button type="button" id="programs-back"></button>
         </div>
       </div>
     </dialog>

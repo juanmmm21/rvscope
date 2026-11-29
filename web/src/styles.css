@@ -1915,6 +1915,80 @@ button.switch {
   gap: 0.5rem;
 }
 
+/* Programas: misma caja que la de ejemplos, con un formulario arriba y el enlace abajo. */
+.programs-section {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.75rem 1.25rem;
+}
+
+.programs-section + .programs-list,
+.programs-list + .programs-section {
+  border-top: 1px solid var(--line);
+}
+
+.programs-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.programs-row input {
+  flex: 1 1 12rem;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+#programs-link {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.programs-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.programs-list {
+  max-height: 40dvh;
+  overflow-y: auto;
+}
+
+.programs-empty {
+  margin: 0;
+  padding: 0.75rem 1.25rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.programs-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.programs-remove {
+  margin-right: 1.25rem;
+}
+
+.programs-status {
+  margin: 0;
+  padding: 0 1.25rem 0.9rem;
+  font-size: 0.85rem;
+}
+
+.programs-status:empty {
+  display: none;
+}
+
 /* Chuleta en papel: solo existe al imprimir. Una hoja A4 en blanco y negro, en tres columnas y
    con letra pequeña, que es lo que cabe en el papel que se lleva a clase. Colores fijos y no los
    del tema: en modo oscuro también tiene que salir negro sobre blanco. */
