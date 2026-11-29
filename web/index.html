@@ -82,77 +82,233 @@
       <p id="model-note" class="model-note" aria-live="polite"></p>
     </nav>
     <main id="app">
-      <div class="primary">
-        <section class="panel source" aria-labelledby="source-title">
-          <div class="panel-head">
-            <h2 class="label" id="source-title">Código</h2>
-            <span class="label listing-head" aria-hidden="true"
-              >Dirección · Código máquina · Instrucción</span
-            >
-          </div>
-          <div class="source-body">
-            <div id="editor" class="editor"></div>
-            <div
-              id="listing"
-              class="listing"
-              role="group"
-              aria-label="Desensamblado por línea"
-            ></div>
-          </div>
-          <p id="assembly-status" class="assembly-status" role="status" aria-live="polite"></p>
-          <p class="shortcuts label">
-            <kbd>Esc</kbd> y <kbd>Tab</kbd> salir del editor · <kbd>F9</kbd> punto de parada ·
-            <kbd>F10</kbd> paso · <kbd>Mayús</kbd>+<kbd>F10</kbd> paso atrás · <kbd>Ctrl</kbd>+<kbd
-              >Intro</kbd
-            >
-            ejecutar o pausar · <kbd>Ctrl</kbd>+<kbd>S</kbd> ensamblar · <kbd>F2</kbd> chuleta
-          </p>
-        </section>
-        <section class="panel memory" aria-labelledby="memory-title">
-          <div class="panel-head">
-            <h2 class="label" id="memory-title">Memoria</h2>
-            <fieldset class="segmented" id="memory-unit">
-              <legend class="visually-hidden">Unidad</legend>
-            </fieldset>
-          </div>
-          <div class="memory-bar">
-            <fieldset class="segmented" id="memory-region">
-              <legend class="visually-hidden">Segmento</legend>
-            </fieldset>
-            <label class="follow label"
-              ><input type="checkbox" id="memory-follow-sp" /> seguir sp</label
-            >
-            <form id="memory-goto" class="memory-goto">
-              <label class="label" for="memory-goto-input">Ir a</label>
-              <input
-                id="memory-goto-input"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="0x10000000, n, sp + 8"
-              />
-              <button type="submit" id="memory-goto-button">Ir</button>
-            </form>
-            <div class="control-group">
-              <button type="button" id="memory-previous" aria-label="Página anterior">↑</button>
-              <button type="button" id="memory-next" aria-label="Página siguiente">↓</button>
+      <div class="views">
+        <div class="tabs" role="tablist" aria-label="Vistas">
+          <button
+            type="button"
+            role="tab"
+            id="tab-code"
+            data-view="code"
+            aria-controls="view-code"
+            aria-selected="true"
+            tabindex="0"
+          >
+            Código
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-processor"
+            data-view="processor"
+            aria-controls="view-processor"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            Procesador
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-memory"
+            data-view="memory"
+            aria-controls="view-memory"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            Memoria
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-cache"
+            data-view="cache"
+            aria-controls="view-cache"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            Caché
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-devices"
+            data-view="devices"
+            aria-controls="view-devices"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            E/S
+          </button>
+        </div>
+        <div class="view" id="view-code" role="tabpanel" aria-labelledby="tab-code">
+          <section class="panel source" aria-labelledby="source-title">
+            <div class="panel-head">
+              <h2 class="label" id="source-title">Código</h2>
+              <span class="label listing-head" aria-hidden="true"
+                >Dirección · Código máquina · Instrucción</span
+              >
             </div>
-          </div>
-          <p id="memory-status" class="memory-status" role="status" aria-live="polite"></p>
-          <div class="memory-scroll">
-            <table
-              id="memory-grid"
-              class="memory-grid"
+            <div class="source-body">
+              <div id="editor" class="editor"></div>
+              <div
+                id="listing"
+                class="listing"
+                role="group"
+                aria-label="Desensamblado por línea"
+              ></div>
+            </div>
+            <p id="assembly-status" class="assembly-status" role="status" aria-live="polite"></p>
+            <p class="shortcuts label">
+              <kbd>Esc</kbd> y <kbd>Tab</kbd> salir del editor · <kbd>F9</kbd> punto de parada ·
+              <kbd>F10</kbd> paso · <kbd>Mayús</kbd>+<kbd>F10</kbd> paso atrás ·
+              <kbd>Ctrl</kbd>+<kbd>Intro</kbd> ejecutar o pausar · <kbd>Ctrl</kbd>+<kbd>S</kbd>
+              ensamblar · <kbd>F2</kbd> chuleta
+            </p>
+          </section>
+        </div>
+        <div
+          class="view"
+          id="view-processor"
+          role="tabpanel"
+          aria-labelledby="tab-processor"
+          hidden
+        >
+          <section id="datapath" class="panel datapath" aria-labelledby="datapath-title">
+            <div class="panel-head">
+              <h2 class="label" id="datapath-title">Ruta de datos</h2>
+              <p class="datapath-legend label">
+                <span class="legend-active">en uso</span> ·
+                <span class="legend-written">escrito</span>
+                en el último ciclo
+              </p>
+            </div>
+            <div
+              id="datapath-figure"
+              class="datapath-figure"
               tabindex="0"
-              aria-describedby="memory-status"
-              aria-label="Contenido de la memoria (flechas y AvPág / RePág para moverse)"
-            ></table>
-          </div>
-          <p class="memory-legend label">
-            <span class="legend-load">leído</span> y <span class="legend-store">escrito</span> en el
-            último ciclo · <span class="legend-sp">sp</span>
-          </p>
-        </section>
+              role="group"
+              aria-label="Diagrama de la ruta de datos (se desplaza en horizontal en pantallas estrechas)"
+            ></div>
+            <p id="datapath-caption" class="datapath-caption" aria-live="off"></p>
+          </section>
+          <section id="pipeline" class="panel pipeline" aria-labelledby="pipeline-title" hidden>
+            <div class="panel-head">
+              <h2 class="label" id="pipeline-title">Tabla del pipeline</h2>
+              <p class="datapath-legend label">
+                <span class="pt-sample" data-state="stalled">ID</span> retenida ·
+                <span class="pt-sample" data-state="flushed">IF</span> vaciada · ←M / ←W operando
+                adelantado desde EX/MEM / MEM/WB
+              </p>
+            </div>
+            <div
+              id="pipeline-scroll"
+              class="pipeline-scroll"
+              tabindex="0"
+              role="group"
+              aria-label="Tabla del pipeline (se desplaza en horizontal)"
+            >
+              <table
+                id="pipeline-table"
+                class="pipeline-table"
+                aria-describedby="pipeline-caption"
+              ></table>
+            </div>
+            <p id="pipeline-caption" class="datapath-caption" aria-live="off"></p>
+          </section>
+        </div>
+        <div class="view" id="view-memory" role="tabpanel" aria-labelledby="tab-memory" hidden>
+          <section class="panel memory" aria-labelledby="memory-title">
+            <div class="panel-head">
+              <h2 class="label" id="memory-title">Memoria</h2>
+              <fieldset class="segmented" id="memory-unit">
+                <legend class="visually-hidden">Unidad</legend>
+              </fieldset>
+            </div>
+            <div class="memory-bar">
+              <fieldset class="segmented" id="memory-region">
+                <legend class="visually-hidden">Segmento</legend>
+              </fieldset>
+              <label class="follow label"
+                ><input type="checkbox" id="memory-follow-sp" /> seguir sp</label
+              >
+              <form id="memory-goto" class="memory-goto">
+                <label class="label" for="memory-goto-input">Ir a</label>
+                <input
+                  id="memory-goto-input"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="0x10000000, n, sp + 8"
+                />
+                <button type="submit" id="memory-goto-button">Ir</button>
+              </form>
+              <div class="control-group">
+                <button type="button" id="memory-previous" aria-label="Página anterior">↑</button>
+                <button type="button" id="memory-next" aria-label="Página siguiente">↓</button>
+              </div>
+            </div>
+            <p id="memory-status" class="memory-status" role="status" aria-live="polite"></p>
+            <div class="memory-scroll">
+              <table
+                id="memory-grid"
+                class="memory-grid"
+                tabindex="0"
+                aria-describedby="memory-status"
+                aria-label="Contenido de la memoria (flechas y AvPág / RePág para moverse)"
+              ></table>
+            </div>
+            <p class="memory-legend label">
+              <span class="legend-load">leído</span> y <span class="legend-store">escrito</span> en
+              el último ciclo · <span class="legend-sp">sp</span>
+            </p>
+          </section>
+        </div>
+        <div class="view" id="view-cache" role="tabpanel" aria-labelledby="tab-cache" hidden>
+          <section id="cache" class="panel cache" aria-labelledby="cache-title">
+            <div class="panel-head">
+              <h2 class="label" id="cache-title">Caché</h2>
+              <p class="datapath-legend label">
+                <span class="cache-sample" data-recent="hit">acierto</span> ·
+                <span class="cache-sample" data-recent="miss">fallo</span> en el último paso · S
+                sucia
+              </p>
+            </div>
+            <p class="cache-note">
+              La caché mide: cuenta los aciertos y fallos de lo que ejecuta el programa, pero no
+              cambia los ciclos ni el resultado. Cambiar su configuración vuelve a empezar el
+              programa.
+            </p>
+            <div id="cache-body" class="cache-body"></div>
+          </section>
+        </div>
+        <div class="view" id="view-devices" role="tabpanel" aria-labelledby="tab-devices" hidden>
+          <section id="devices" class="panel devices" aria-labelledby="devices-title">
+            <div class="panel-head">
+              <h2 class="label" id="devices-title">Periféricos</h2>
+            </div>
+            <div id="devices-map" class="devices-note"></div>
+            <div class="devices-body">
+              <div class="device">
+                <div class="device-head">
+                  <h3 class="label" id="devices-leds-title">LEDs</h3>
+                  <span id="devices-leds-value" class="device-value"></span>
+                </div>
+                <div id="devices-leds" class="device-bits" role="img"></div>
+              </div>
+              <div class="device">
+                <div class="device-head">
+                  <h3 class="label" id="devices-switches-title">Interruptores</h3>
+                  <span id="devices-switches-value" class="device-value"></span>
+                </div>
+                <div id="devices-switches" class="device-bits" role="group"></div>
+              </div>
+              <figure class="device device-display">
+                <canvas id="devices-display" role="img"></canvas>
+                <figcaption id="devices-display-caption" class="datapath-caption"></figcaption>
+              </figure>
+            </div>
+          </section>
+        </div>
       </div>
       <div class="side">
         <section class="panel" aria-labelledby="registers-title">
@@ -175,87 +331,6 @@
           </form>
         </section>
       </div>
-      <section id="datapath" class="panel datapath" aria-labelledby="datapath-title">
-        <div class="panel-head">
-          <h2 class="label" id="datapath-title">Ruta de datos</h2>
-          <p class="datapath-legend label">
-            <span class="legend-active">en uso</span> · <span class="legend-written">escrito</span>
-            en el último ciclo
-          </p>
-        </div>
-        <div
-          id="datapath-figure"
-          class="datapath-figure"
-          tabindex="0"
-          role="group"
-          aria-label="Diagrama de la ruta de datos (se desplaza en horizontal en pantallas estrechas)"
-        ></div>
-        <p id="datapath-caption" class="datapath-caption" aria-live="off"></p>
-      </section>
-      <section id="pipeline" class="panel pipeline" aria-labelledby="pipeline-title" hidden>
-        <div class="panel-head">
-          <h2 class="label" id="pipeline-title">Tabla del pipeline</h2>
-          <p class="datapath-legend label">
-            <span class="pt-sample" data-state="stalled">ID</span> retenida ·
-            <span class="pt-sample" data-state="flushed">IF</span> vaciada · ←M / ←W operando
-            adelantado desde EX/MEM / MEM/WB
-          </p>
-        </div>
-        <div
-          id="pipeline-scroll"
-          class="pipeline-scroll"
-          tabindex="0"
-          role="group"
-          aria-label="Tabla del pipeline (se desplaza en horizontal)"
-        >
-          <table
-            id="pipeline-table"
-            class="pipeline-table"
-            aria-describedby="pipeline-caption"
-          ></table>
-        </div>
-        <p id="pipeline-caption" class="datapath-caption" aria-live="off"></p>
-      </section>
-      <section id="cache" class="panel cache" aria-labelledby="cache-title">
-        <div class="panel-head">
-          <h2 class="label" id="cache-title">Caché</h2>
-          <p class="datapath-legend label">
-            <span class="cache-sample" data-recent="hit">acierto</span> ·
-            <span class="cache-sample" data-recent="miss">fallo</span> en el último paso · S sucia
-          </p>
-        </div>
-        <p class="cache-note">
-          La caché mide: cuenta los aciertos y fallos de lo que ejecuta el programa, pero no cambia
-          los ciclos ni el resultado. Cambiar su configuración vuelve a empezar el programa.
-        </p>
-        <div id="cache-body" class="cache-body"></div>
-      </section>
-      <section id="devices" class="panel devices" aria-labelledby="devices-title">
-        <div class="panel-head">
-          <h2 class="label" id="devices-title">Periféricos</h2>
-        </div>
-        <div id="devices-map" class="devices-note"></div>
-        <div class="devices-body">
-          <div class="device">
-            <div class="device-head">
-              <h3 class="label" id="devices-leds-title">LEDs</h3>
-              <span id="devices-leds-value" class="device-value"></span>
-            </div>
-            <div id="devices-leds" class="device-bits" role="img"></div>
-          </div>
-          <div class="device">
-            <div class="device-head">
-              <h3 class="label" id="devices-switches-title">Interruptores</h3>
-              <span id="devices-switches-value" class="device-value"></span>
-            </div>
-            <div id="devices-switches" class="device-bits" role="group"></div>
-          </div>
-          <figure class="device device-display">
-            <canvas id="devices-display" role="img"></canvas>
-            <figcaption id="devices-display-caption" class="datapath-caption"></figcaption>
-          </figure>
-        </div>
-      </section>
     </main>
     <aside id="cheatsheet" class="cheatsheet" aria-labelledby="cheatsheet-title" hidden>
       <div class="cheatsheet-head">

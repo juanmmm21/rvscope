@@ -31,6 +31,7 @@ import { Runner, browserScheduler } from './run/runner';
 import { DEFAULT_SPEED_INDEX, SPEEDS, speedAt } from './run/speed';
 import { plural, runCounters } from './run/stats';
 import { THEME_CHOICES, applyTheme, readTheme, storeTheme } from './theme/theme';
+import { ViewTabs } from './tabs/tabs';
 
 // Pantalla de trabajo: editor, controles de ejecución, registros y consola. Todo lo que pasa
 // en el procesador lo dice el núcleo; aquí solo se le piden operaciones y se pinta la foto.
@@ -271,6 +272,7 @@ class Workbench {
   readonly #cheatSheet: CheatSheetPanel;
   readonly #examples: ExamplesDialog;
   readonly #programs: ProgramsDialog;
+  readonly #views: ViewTabs;
   // De dónde salió el texto del editor y cómo era al cargarlo, para saber si tiene cambios.
   #origin: Origin;
   #pendingDraft: number | undefined;
@@ -289,6 +291,7 @@ class Workbench {
     this.#core = core;
     this.#machine = core.createMachine();
     this.#ui = findControls();
+    this.#views = new ViewTabs(element('.tabs', HTMLElement), storage);
     this.#registers = new RegisterPanel(
       this.#ui.registers,
       this.#ui.registerFormat,
@@ -375,8 +378,10 @@ class Workbench {
     this.#assemble();
   }
 
-  // El enlace apunta al contenedor (funciona sin JS); el foco tiene que ir al área editable.
+  // El enlace apunta al contenedor (funciona sin JS); el foco tiene que ir al área editable, y
+  // el editor puede estar en una pestaña cerrada.
   focusEditor(): void {
+    this.#views.show('code');
     this.#editor.view.focus();
   }
 

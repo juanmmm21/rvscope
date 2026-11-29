@@ -471,12 +471,75 @@ kbd {
 
 /* Una columna que no crece con su contenido: sin esto las líneas largas del editor ensanchan
    la página en vez de desplazarse dentro de él. */
-.primary {
+.views,
+.view {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 1.5rem;
   align-content: start;
   min-width: 0;
+}
+
+.views {
+  gap: 1.25rem;
+}
+
+.view {
+  gap: 1.5rem;
+}
+
+/* `display: grid` pisaría el `hidden` de las vistas cerradas. */
+.view[hidden] {
+  display: none;
+}
+
+/* Pestañas de las vistas: texto en mono y mayúsculas como las demás etiquetas, la abierta con
+   una línea en el color del texto. El acento queda para las señales de la ejecución. */
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+
+.tabs button[role='tab'] {
+  flex: none;
+  margin-bottom: -1px;
+  padding: 0.5rem 0.9rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.tabs button[role='tab']:hover {
+  background: transparent;
+  color: var(--fg);
+}
+
+.tabs button[role='tab'][aria-selected='true'] {
+  border-bottom-color: var(--fg);
+  color: var(--fg);
+}
+
+.tabs button[role='tab']:focus-visible {
+  outline-offset: -2px;
+}
+
+/* En un móvil caben las cinco sin desplazar la fila. */
+@media (max-width: 30rem) {
+  .tabs {
+    gap: 0;
+  }
+
+  .tabs button[role='tab'] {
+    padding-inline: 0.3rem;
+    font-size: 0.7rem;
+    letter-spacing: 0;
+  }
 }
 
 .visually-hidden {
@@ -595,9 +658,10 @@ kbd {
   color: var(--danger);
 }
 
+/* Con la vista para ella sola cabe una página entera (256 bytes, 16 filas) sin desplazarse. */
 .memory-scroll {
   position: relative;
-  max-height: 17rem;
+  max-height: min(70vh, 26rem);
   overflow: auto;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
