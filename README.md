@@ -2,6 +2,11 @@
 
 A RISC-V simulator for learning and writing assembly, built from scratch in Rust and compiled to WebAssembly so it runs entirely in the browser.
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/workbench-light.png">
+  <img alt="The rvscope workbench: the factorial example paused at cycle 14 on the five-stage pipeline with forwarding, with the editor, the machine code of every line, the register file and the run statistics" src="docs/screenshots/workbench-dark.png">
+</picture>
+
 ## What it is
 
 rvscope is a tool for students and anyone learning computer architecture with RISC-V: write a program, assemble it and inspect exactly what each line turns into. It is designed around three ideas:
@@ -24,13 +29,44 @@ The ISA covered is RV32I plus the M extension (multiply and divide).
 - **A debugger that never freezes the page**: step, step back, run and pause at ten speeds from one cycle per second to as fast as the browser allows. Continuous runs are sliced into one chunk per animation frame; at full speed the chunk size adapts to keep each frame under ~12 ms. Breakpoints live in a gutter (click or <kbd>F9</kbd>), follow their line while you edit and are translated to addresses through the assembler listing; the line about to execute is marked both in the source and in the disassembly column. When a program asks for console input, the run pauses, focuses the input box and resumes on its own once you answer.
 - **Registers and memory you can actually read**: registers switch between hexadecimal, signed and unsigned decimal and ASCII, with the ones written in the last step highlighted. The memory panel pages through the text, data, stack and I/O segments in words or bytes with an ASCII column, follows `sp` while the stack grows, jumps to an address, a label or a register expression (`0x10000000`, `n`, `sp + 8`), and marks the bytes the last cycle loaded or stored. Every byte on screen is read from the core on demand, one 256-byte page at a time.
 - **A datapath and a pipeline chart you can follow cycle by cycle**: every model has its own SVG datapath in which only the wires the current instruction uses light up, labelled with their values, and every multiplexer shows the input it picks; the pipelined models draw one column per stage between the four pipeline latches, with the forwarding multiplexers when the model has them and the two lanes stacked on the dual-issue model. Next to it, a stage-by-cycle chart of the last 32 cycles gives every dynamic instruction its own row (each loop iteration is a new one) and marks held-back and flushed instructions and every operand forwarded into EX with the latch, and on the dual-issue model the lane, it came from. The core rebuilds the chart from the per-cycle snapshots: since every model is in order, reading the stages from write-back to fetch always lists the instructions in flight from oldest to youngest, so instructions can be followed without tagging them, and a test checks that this holds on every model over all 48 riscv-tests.
+- **A cache that measures without lying**: an instruction cache and a data cache, each switched on separately, with configurable sets, ways and line size, LRU, FIFO or random replacement (seeded, so runs stay deterministic) and, for data, write-back or write-through with or without write-allocate. The cache only counts: it is fed from the instructions each model retires, so it never changes cycles or results and every model reports the same hits and misses for the same program. The panel splits the last address into tag, index and offset, marks the line that hit or missed in the set-by-way table (with valid and dirty bits and which line goes next), counts accesses, hits, evictions and dirty write-backs, and charts the cumulative hit rate. Stepping back rewinds the cache too.
+- **Memory-mapped peripherals**: 16 LEDs, 16 switches and a 32 × 32 pixel display live at fixed addresses as plain memory, so a program drives them with ordinary loads and stores (`0x00RRGGBB` per pixel). The switches are read-only for the program and can be flipped while it runs; the move is recorded like console input, so stepping back and forward replays it exactly.
+- **The instruction reference, always one key away**: <kbd>F2</kbd> opens a side panel (non-modal, so you keep typing with it open) with every supported instruction grouped by kind, plus pseudo-instructions with their expansions, directives, system calls and the register file with its calling convention. Each instruction unfolds into a card with its syntax, what it does, its operation, a worked example with the encoded word and the 32 bits split into fields, fixed bits shaded. A search box matches mnemonics, descriptions and operations in any order and without accents; hovering an instruction in the editor, or moving the cursor onto it, shows its card in place, and <kbd>F2</kbd> there jumps to it. Since it comes from the same table as the assembler, it can never list something rvscope does not accept. It also prints to a single A4 page, for the courses where the reference sheet still has to be on paper.
+- **Examples, saved programs and shareable links**: the examples dialog loads ready-made programs (loops, a recursive factorial, console input, data hazards, cache-friendly and cache-hostile traversals, peripherals), each one saying what to look at. Your own programs are saved by name in the browser, the draft survives a reload, and a share link carries the whole program compressed inside the URL fragment, which never reaches any server. Loading something over unsaved changes always asks first, and is a single undo step.
 - **A strict boundary between core and UI**: only one crate knows about `wasm-bindgen`, and it is a thin translation layer over a plain-Rust session (assemble, pick a model, step, step back, run with a cycle budget and breakpoints, feed console input, read memory by ranges, take a snapshot of registers, statistics and every pipeline stage with its disassembly and source line). Everything is tested natively and usable from the command line; the web app never reimplements processor logic.
+
+## A closer look
+
+The datapath follows every cycle, with the wires in use lit up and labelled with their values; on the pipelined models it draws one column per stage between the pipeline latches (here, the five-stage pipeline with forwarding, in both themes):
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/datapath-light.png">
+  <img alt="Five-stage datapath: each stage shows the instruction it holds, the active wires are highlighted with their values, and the register write of the last cycle is marked in the accent colour" src="docs/screenshots/datapath-dark.png">
+</picture>
+
+The pipeline chart gives each dynamic instruction its own row. On the dual-issue model below, the subscript is the lane, dimmed cells are instructions held back in decode, and the arrows under EX name the latch each operand was forwarded from:
+
+![Pipeline chart of the data-hazard example on the dual-issue model, eight cycles in, with held-back decode stages and forwarded operands](docs/screenshots/pipeline-dark.png)
+
+The cache panel after running the cache example, which fills and sums a 16 × 16 matrix row by row: the data cache settles at 75 % (one miss per 16-byte line) and the instruction cache at 99.7 %:
+
+![Cache panel with both caches enabled: settings, address split into tag, index and offset, counters, cumulative hit-rate chart and the set-by-way table](docs/screenshots/cache-dark.png)
+
+The peripherals example copies the switches to the LEDs and draws one bar per raised switch:
+
+![Peripherals panel in the light theme: eight switches raised, the same LEDs lit and the matching bars drawn on the 32 × 32 display](docs/screenshots/devices-light.png)
+
+The instruction reference opens beside the editor, and the programs dialog keeps named programs and the share link:
+
+![The instruction reference panel open next to the editor, with its search box, section index and the first arithmetic and logic instructions](docs/screenshots/cheatsheet-dark.png)
+
+![Programs dialog in the light theme with two saved programs, the save field and the share link](docs/screenshots/programs-light.png)
 
 ## How it works
 
 1. **`rv-isa`** holds the instruction table: mnemonic, format, opcode/funct fields, operand shape, a one-line description and a pseudocode summary for each of the 48 RV32IM instructions, plus the pseudo-instruction list and the register file with its ABI calling convention.
 2. **`rv-asm`** reads the source line by line. The first pass places every statement in `.text` or `.data` and binds labels (a label on its own line attaches to the next item, after alignment). The second pass evaluates operands, expands pseudo-instructions, encodes them through `rv-isa` and builds a listing that maps every address back to its source line.
-3. **`rv-core`** loads the program into a segmented memory map and runs it on the chosen processor model; every model implements the same `Processor` trait (step one clock cycle, run, inspect state) and reports what each retired instruction changed.
+3. **`rv-core`** loads the program into a segmented memory map (with the peripherals mapped into the I/O segment) and runs it on the chosen processor model; every model implements the same `Processor` trait (step one clock cycle, run, inspect state) and reports what each retired instruction changed, which is also what feeds the caches.
 4. **`rv-cli`** exposes the assembler and the simulator from a terminal; **`rv-wasm`** wraps the core in a `Simulator` for the web app, which receives plain JavaScript objects (typed by hand in `web/src/core.ts`) and only draws them.
 
 ## Architecture
@@ -41,12 +77,14 @@ rvscope/
 ├── crates/
 │   ├── rv-isa/           instruction table, registers, formats, encoder, decoder, disassembler
 │   ├── rv-asm/           lexer, parser, expression evaluator, pseudo-instruction expansion, two-pass assembler
-│   ├── rv-core/          processor models, memory and system calls
+│   ├── rv-core/          processor models, memory, peripherals, caches and system calls
 │   ├── rv-wasm/          wasm-bindgen facade used by the web app
 │   └── rv-cli/           `rvscope` command-line tool
 ├── web/                  Vite + strict TypeScript app that loads the wasm core
-├── examples/             sample assembly programs
-└── docs/decisions/       architecture decision records
+├── examples/             sample assembly programs (also bundled into the web app)
+└── docs/
+    ├── decisions/        architecture decision records
+    └── screenshots/      README images, regenerated with `npm run screenshots`
 ```
 
 ## Requirements
@@ -134,7 +172,7 @@ npm run wasm     # builds crates/rv-wasm into web/src/wasm/pkg
 npm run dev
 ```
 
-Shortcuts: <kbd>F10</kbd> step, <kbd>Shift</kbd>+<kbd>F10</kbd> step back, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> run or pause, <kbd>F9</kbd> toggle a breakpoint on the cursor line, <kbd>Ctrl</kbd>+<kbd>S</kbd> assemble now (it also reassembles as you type). With the memory table focused, the arrow keys move one row and <kbd>Page Up</kbd>/<kbd>Page Down</kbd> one page.
+Shortcuts: <kbd>F10</kbd> step, <kbd>Shift</kbd>+<kbd>F10</kbd> step back, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> run or pause, <kbd>F9</kbd> toggle a breakpoint on the cursor line, <kbd>Ctrl</kbd>+<kbd>S</kbd> assemble now (it also reassembles as you type), <kbd>F2</kbd> open or close the instruction reference. With the memory table focused, the arrow keys move one row and <kbd>Page Up</kbd>/<kbd>Page Down</kbd> one page.
 
 The whole page works from the keyboard: the first <kbd>Tab</kbd> offers a skip link straight into the editor, and <kbd>Esc</kbd> then <kbd>Tab</kbd> leaves the editor (inside it, <kbd>Tab</kbd> indents). The theme follows the operating system unless you pin light or dark in the top bar; the choice is remembered and applied before the first paint. Both themes meet WCAG AA contrast, motion is limited to what `prefers-reduced-motion` allows, and the layout collapses to a single column on phones.
 
@@ -178,7 +216,10 @@ cd web
 npm run wasm && npm run lint && npm run typecheck && npm test && npm run build
 npx playwright install chromium   # once
 npm run e2e                       # UI flows, axe accessibility and keyboard checks against the production build
+npm run screenshots               # regenerate the README images from the production build
 ```
+
+The screenshots are scripted Playwright flows (`web/screenshots/`) that load an example, pick a model and step a fixed number of cycles, so regenerating them gives the same pictures unless the interface itself changed.
 
 CI runs the same checks on every push to `main`.
 
