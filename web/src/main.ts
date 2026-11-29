@@ -31,6 +31,7 @@ import { Runner, browserScheduler } from './run/runner';
 import { DEFAULT_SPEED_INDEX, SPEEDS, speedAt } from './run/speed';
 import { plural, runCounters } from './run/stats';
 import { THEME_CHOICES, applyTheme, readTheme, storeTheme } from './theme/theme';
+import { Splitters } from './layout/splitters';
 import { ViewTabs } from './tabs/tabs';
 
 // Pantalla de trabajo: editor, controles de ejecución, registros y consola. Todo lo que pasa
@@ -291,6 +292,8 @@ class Workbench {
     this.#core = core;
     this.#machine = core.createMachine();
     this.#ui = findControls();
+    // Los separadores viven por su cuenta: escuchan el ratón, el teclado y el tamaño de la ventana.
+    new Splitters(element('#app', HTMLElement), storage);
     this.#views = new ViewTabs(element('.tabs', HTMLElement), storage);
     this.#registers = new RegisterPanel(
       this.#ui.registers,

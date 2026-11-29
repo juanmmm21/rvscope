@@ -148,8 +148,9 @@
                 >Dirección · Código máquina · Instrucción</span
               >
             </div>
-            <div class="source-body">
+            <div class="source-body" id="source-body">
               <div id="editor" class="editor"></div>
+              <div class="splitter" data-split="listing"></div>
               <div
                 id="listing"
                 class="listing"
@@ -157,6 +158,7 @@
                 aria-label="Desensamblado por línea"
               ></div>
             </div>
+            <div class="splitter" data-split="source"></div>
             <p id="assembly-status" class="assembly-status" role="status" aria-live="polite"></p>
             <p class="shortcuts label">
               <kbd>Esc</kbd> y <kbd>Tab</kbd> salir del editor · <kbd>F9</kbd> punto de parada ·
@@ -213,6 +215,7 @@
                 aria-describedby="pipeline-caption"
               ></table>
             </div>
+            <div class="splitter" data-split="pipeline"></div>
             <p id="pipeline-caption" class="datapath-caption" aria-live="off"></p>
           </section>
         </div>
@@ -248,7 +251,7 @@
               </div>
             </div>
             <p id="memory-status" class="memory-status" role="status" aria-live="polite"></p>
-            <div class="memory-scroll">
+            <div class="memory-scroll" id="memory-scroll">
               <table
                 id="memory-grid"
                 class="memory-grid"
@@ -257,6 +260,7 @@
                 aria-label="Contenido de la memoria (flechas y AvPág / RePág para moverse)"
               ></table>
             </div>
+            <div class="splitter" data-split="memory"></div>
             <p class="memory-legend label">
               <span class="legend-load">leído</span> y <span class="legend-store">escrito</span> en
               el último ciclo · <span class="legend-sp">sp</span>
@@ -310,7 +314,8 @@
           </section>
         </div>
       </div>
-      <div class="side">
+      <div class="splitter" data-split="side"></div>
+      <div class="side" id="side-column">
         <section class="panel" aria-labelledby="registers-title">
           <div class="panel-head">
             <h2 class="label" id="registers-title">Registros</h2>
@@ -323,6 +328,7 @@
         <section class="panel console" aria-labelledby="console-title">
           <h2 class="label" id="console-title">Consola</h2>
           <pre id="console-output" class="console-output" tabindex="0" aria-live="polite"></pre>
+          <div class="splitter" data-split="console"></div>
           <form id="console-form" class="console-form">
             <label class="label" for="console-input">Entrada</label>
             <input id="console-input" type="text" autocomplete="off" spellcheck="false" />

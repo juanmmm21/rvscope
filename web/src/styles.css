@@ -83,16 +83,22 @@ body {
   color: var(--danger);
 }
 
+/* Las medidas que el usuario puede arrastrar (src/layout/) son variables con su valor de
+   siempre por defecto; el separador de la columna lateral ocupa el hueco entre columnas. */
 main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 22rem;
-  gap: 1.5rem;
+  grid-template-columns: minmax(0, 1fr) auto var(--side-width, 22rem);
+  gap: 1.5rem 0;
   padding: 1.25rem;
 }
 
 @media (max-width: 64rem) {
   main {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .splitter[data-split='side'] {
+    display: none;
   }
 }
 
@@ -111,8 +117,8 @@ main {
    su línea. */
 .source-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 26rem);
-  height: min(70vh, 40rem);
+  grid-template-columns: minmax(0, 1fr) auto var(--listing-width, 26rem);
+  height: var(--source-height, min(70vh, 40rem));
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   font-size: 0.85rem;
@@ -172,6 +178,7 @@ main {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .splitter[data-split='listing'],
   .listing,
   .listing-head {
     display: none;
@@ -432,8 +439,9 @@ kbd {
 }
 
 .console-output {
-  min-height: 4.5rem;
-  max-height: 12rem;
+  height: var(--console-height, auto);
+  min-height: var(--console-height, 4.5rem);
+  max-height: var(--console-height, 12rem);
   margin: 0;
   padding: 0.5rem 0;
   overflow: auto;
@@ -661,7 +669,8 @@ kbd {
 /* Con la vista para ella sola cabe una página entera (256 bytes, 16 filas) sin desplazarse. */
 .memory-scroll {
   position: relative;
-  max-height: min(70vh, 26rem);
+  height: var(--memory-height, auto);
+  max-height: var(--memory-height, min(70vh, 26rem));
   overflow: auto;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
@@ -980,7 +989,8 @@ kbd {
 
 .pipeline-scroll {
   overflow: auto;
-  max-height: 28rem;
+  height: var(--pipeline-height, auto);
+  max-height: var(--pipeline-height, 28rem);
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
@@ -2192,4 +2202,83 @@ button.switch {
   .paper-block[data-kind='registers'] dd {
     font-family: var(--font-sans);
   }
+}
+
+/* Separadores arrastrables: una muesca corta en el centro, en línea fuerte, que pasa al color del
+   texto al acercarse o al arrastrar. El acento queda para el foco y la ejecución. */
+.splitter {
+  position: relative;
+  flex: none;
+  touch-action: none;
+}
+
+.splitter[data-split='side'],
+.splitter[data-split='listing'] {
+  cursor: col-resize;
+}
+
+.splitter[data-split='side'] {
+  width: 1.5rem;
+}
+
+.splitter[data-split='listing'] {
+  width: 0.5rem;
+}
+
+.splitter[data-split='source'],
+.splitter[data-split='console'],
+.splitter[data-split='memory'],
+.splitter[data-split='pipeline'] {
+  height: 0.75rem;
+  cursor: row-resize;
+}
+
+.splitter::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2rem;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line-strong);
+  transform: translate(-50%, -50%);
+}
+
+.splitter[data-split='side']::before,
+.splitter[data-split='listing']::before {
+  width: 3px;
+  height: 2rem;
+}
+
+/* La de la columna lateral queda a la altura de lo que se ve, no a mitad de una página larga. */
+.splitter[data-split='side']::before {
+  position: sticky;
+  display: block;
+  top: 45vh;
+  margin-inline: auto;
+  transform: none;
+}
+
+.splitter:hover::before,
+.splitter[data-dragging='true']::before {
+  background: var(--fg);
+}
+
+.splitter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Mientras se arrastra, el cursor no cambia al pasar por otros elementos ni se selecciona texto. */
+html[data-resizing='x'],
+html[data-resizing='x'] * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
+html[data-resizing='y'],
+html[data-resizing='y'] * {
+  cursor: row-resize !important;
+  user-select: none;
 }
