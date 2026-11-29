@@ -132,12 +132,15 @@ function focused(page: Page): Promise<Focused | null> {
         : active.classList.contains('cm-content')
           ? active.closest('.source-body')
           : active;
+    const split = active instanceof HTMLElement ? active.dataset.split : undefined;
     const key =
       active.id !== ''
         ? `#${active.id}`
-        : active instanceof HTMLInputElement && active.type === 'radio'
-          ? `${active.name}=${active.value}`
-          : active.className;
+        : split !== undefined
+          ? `split=${split}`
+          : active instanceof HTMLInputElement && active.type === 'radio'
+            ? `${active.name}=${active.value}`
+            : active.className;
     return { key, ring: ringed(target) };
   });
 }
@@ -157,8 +160,12 @@ test('toda la página se recorre con el teclado y el foco siempre se ve', async 
     '#speed',
     '#tab-code',
     'cm-content',
+    'split=listing',
+    'split=source',
+    'split=side',
     'register-format=hex',
     '#console-output',
+    'split=console',
     '#console-input',
     '#console-close',
   ];
