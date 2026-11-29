@@ -2,6 +2,7 @@ import init, {
   Simulator,
   cacheOptions,
   cheatSheet,
+  deviceMap,
   models,
   registers,
   version,
@@ -294,6 +295,24 @@ export interface Snapshot {
   readonly can_step_back: boolean;
   readonly cycle: number;
   readonly stages: readonly StageSnapshot[];
+  readonly devices: DevicesState;
+}
+
+// LEDs e interruptores, un bit por elemento (`rv_core::DevicesState`).
+export interface DevicesState {
+  readonly leds: number;
+  readonly switches: number;
+}
+
+// Dónde está cada periférico (`DeviceMap`, ADR 0005).
+export interface DeviceMap {
+  readonly leds_address: number;
+  readonly led_count: number;
+  readonly switches_address: number;
+  readonly switch_count: number;
+  readonly display_address: number;
+  readonly display_width: number;
+  readonly display_height: number;
 }
 
 // Operando que llegó adelantado a EX (`rv_core::TraceBypass`).
@@ -492,6 +511,16 @@ export class Machine {
   caches(): CachesView {
     return this.#simulator.caches() as CachesView;
   }
+
+  // Se puede sin programa: la sesión los guarda y los aplica al cargarlo.
+  setSwitches(switches: number): void {
+    this.#simulator.setSwitches(switches);
+  }
+
+  // RGBA fila a fila, listo para un `ImageData`.
+  display(): Uint8Array {
+    return this.#simulator.display();
+  }
 }
 
 export interface Core {
@@ -501,6 +530,7 @@ export interface Core {
   readonly vocabulary: Vocabulary;
   readonly cheatSheet: CheatSheet;
   readonly cacheOptions: CacheOptions;
+  readonly deviceMap: DeviceMap;
   createMachine(): Machine;
 }
 
@@ -515,6 +545,7 @@ export function loadCore(): Promise<Core> {
     vocabulary: vocabulary() as Vocabulary,
     cheatSheet: cheatSheet() as CheatSheet,
     cacheOptions: cacheOptions() as CacheOptions,
+    deviceMap: deviceMap() as DeviceMap,
     createMachine: () => new Machine(),
   }));
   return ready;

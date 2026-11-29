@@ -57,6 +57,7 @@ function snapshot(stages: StageSnapshot[]): Snapshot {
     can_step_back: false,
     cycle: 0,
     stages,
+    devices: { leds: 0, switches: 0 },
   };
 }
 

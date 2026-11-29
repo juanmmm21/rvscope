@@ -102,6 +102,7 @@ function snapshot(slots: Partial<Record<PipelineStage, Slot | null>>, cycle = 6)
     can_step_back: true,
     cycle,
     stages,
+    devices: { leds: 0, switches: 0 },
   };
 }
 

@@ -45,6 +45,7 @@ function snapshot(pc: number, stages: StageSnapshot[], halt: Snapshot['halt'] = 
     can_step_back: false,
     cycle: 0,
     stages,
+    devices: { leds: 0, switches: 0 },
   };
 }
 
