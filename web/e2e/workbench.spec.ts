@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openView } from './views';
 
 // Línea de `mul a0, a0, t1` en examples/factorial.s.
 const MUL_LINE = 22;
@@ -188,6 +189,7 @@ test('registros en hexadecimal, decimal, sin signo y ASCII', async ({ page }) =>
 
 test('la memoria sigue la pila y marca lo último escrito', async ({ page }) => {
   await open(page);
+  await openView(page, 'Memoria');
   await expect(page.locator('#memory-status')).toContainText('Pila');
   await expect(page.locator('#memory-follow-sp')).toBeChecked();
   // `lw a0, n` (2), `call` (2), `addi sp`, `sw ra, 4(sp)`.
@@ -225,6 +227,7 @@ test('la memoria sigue la pila y marca lo último escrito', async ({ page }) => 
 
 test('ir a una etiqueta, cambiar de unidad y de página', async ({ page }) => {
   await open(page);
+  await openView(page, 'Memoria');
   const status = page.locator('#memory-status');
   const goto = page.locator('#memory-goto-input');
 

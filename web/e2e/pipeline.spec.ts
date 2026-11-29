@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { openView } from './views';
 
 // Ningún flujo puede dejar errores en la consola del navegador.
 let errors: string[] = [];
@@ -23,6 +24,7 @@ async function open(page: Page, model: string): Promise<void> {
   await expect(page.locator('#assembly-status')).toContainText('ensamblado');
   await expect(page.locator('#run-status')).toContainText('listo');
   await page.locator('#model').selectOption(model);
+  await openView(page, 'Procesador');
 }
 
 async function stepTo(page: Page, from: number, cycle: number): Promise<void> {

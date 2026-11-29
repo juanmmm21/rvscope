@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { openView } from './views';
 
 // El panel solo se actualiza a la vista: con una ventana alta cabe entero junto a los controles.
 test.use({ viewport: { width: 1280, height: 3200 } });
@@ -25,7 +26,7 @@ async function open(page: Page): Promise<void> {
   await page.goto('/');
   await expect(page.locator('#assembly-status')).toContainText('ensamblado');
   await expect(page.locator('#run-status')).toContainText('listo');
-  await page.locator('#cache').scrollIntoViewIfNeeded();
+  await openView(page, 'Caché');
 }
 
 function block(page: Page, kind: 'instruction' | 'data'): Locator {

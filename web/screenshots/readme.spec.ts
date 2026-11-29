@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { openView } from '../e2e/views';
 
 // Cada captura del README sale de un estado fijo del programa (ejemplo, modelo y número de
 // pasos), así que volver a sacarlas da las mismas imágenes salvo cambios reales de la interfaz.
@@ -24,9 +25,9 @@ async function step(page: Page, times: number): Promise<void> {
   await expect(page.locator('#run-status')).toContainText(`ciclo ${String(times)}`);
 }
 
-// Margen alrededor de un panel para que la imagen no quede pegada a sus líneas; en vertical,
-// menor que la separación entre paneles para que no asome el vecino.
-const MARGIN = 24;
+// Margen alrededor de un panel para que la imagen no quede pegada a sus líneas; siempre menor
+// que la separación con lo de al lado (paneles debajo, registros a la derecha) para que no asome.
+const MARGIN = 16;
 const MARGIN_Y = 12;
 
 async function shoot(page: Page, name: string, panel?: Locator): Promise<void> {
@@ -77,6 +78,7 @@ for (const scheme of SCHEMES) {
     await open(page, scheme);
     await page.locator('#model').selectOption('5-etapas-forwarding');
     await step(page, 14);
+    await openView(page, 'Procesador');
     await shoot(page, `datapath-${scheme}`, page.locator('#datapath'));
   });
 }
@@ -86,6 +88,7 @@ test('tabla del pipeline', async ({ page }) => {
   await loadExample(page, 'riesgos');
   await page.locator('#model').selectOption('2-vias');
   await step(page, 8);
+  await openView(page, 'Procesador');
   // La tabla sigue al ciclo nuevo desplazándose; a los 8 ciclos cabe entera desde arriba.
   await page.locator('#pipeline-scroll').evaluate((element) => {
     element.scrollTop = 0;
@@ -96,6 +99,7 @@ test('tabla del pipeline', async ({ page }) => {
 test('caché', async ({ page }) => {
   await open(page, 'dark');
   await loadExample(page, 'cache');
+  await openView(page, 'Caché');
   for (const kind of ['instruction', 'data']) {
     await page.locator(`.cache-block[data-kind="${kind}"]`).getByLabel('activar').check();
   }
@@ -111,6 +115,7 @@ test('caché', async ({ page }) => {
 test('periféricos', async ({ page }) => {
   await open(page, 'light');
   await loadExample(page, 'perifericos');
+  await openView(page, 'E/S');
   for (const index of [0, 2, 3, 6, 9, 10, 11, 13]) {
     await page.getByRole('button', { name: `Interruptor ${String(index)}`, exact: true }).click();
   }

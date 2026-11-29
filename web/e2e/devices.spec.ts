@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { openView } from './views';
 
 // La pantalla solo se pide a la vista: con una ventana alta cabe entero junto a los controles.
 test.use({ viewport: { width: 1280, height: 3600 } });
@@ -50,7 +51,7 @@ async function load(page: Page, source: string): Promise<void> {
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.insertText(source);
   await expect(page.locator('#assembly-status')).toContainText('ensamblado');
-  await page.locator('#devices').scrollIntoViewIfNeeded();
+  await openView(page, 'E/S');
 }
 
 function sw(page: Page, index: number) {

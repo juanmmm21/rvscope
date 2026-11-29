@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openView } from './views';
 
 // Ningún flujo puede dejar errores en la consola del navegador.
 let errors: string[] = [];
@@ -21,6 +22,7 @@ async function open(page: Page): Promise<void> {
   await page.goto('/');
   await expect(page.locator('#assembly-status')).toContainText('ensamblado');
   await expect(page.locator('#run-status')).toContainText('listo');
+  await openView(page, 'Procesador');
 }
 
 function wire(page: Page, id: string) {

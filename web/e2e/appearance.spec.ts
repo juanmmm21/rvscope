@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { openView } from './views';
 
 // Ningún flujo puede dejar errores en la consola del navegador.
 let errors: string[] = [];
@@ -51,6 +52,10 @@ for (const scheme of ['dark', 'light'] as const) {
     }
     await expect(page.locator('#run-status')).toContainText('ciclo 6 ·');
     await expectAccessible(page, 'a mitad de ejecución');
+    await openView(page, 'Memoria');
+    await expectAccessible(page, 'con la memoria y lo escrito marcado');
+    await openView(page, 'Procesador');
+    await expectAccessible(page, 'con la ruta de datos del de un ciclo');
 
     // Ruta de datos de 5 etapas con un salto, un adelantamiento y etapas vaciadas.
     await page.locator('#model').selectOption('5-etapas-forwarding');
@@ -70,6 +75,7 @@ for (const scheme of ['dark', 'light'] as const) {
 
     await page.locator('#model').selectOption('5-etapas-sin-riesgos');
     await expect(page.locator('#model-note')).toHaveAttribute('data-warning', 'true');
+    await openView(page, 'Código');
     await page.locator('.cm-content').fill('addi a0, zero, 5000\n');
     await expect(page.locator('#assembly-status')).toHaveAttribute('data-state', 'error');
     await expectAccessible(page, 'con aviso de modelo y error de ensamblado');
@@ -149,15 +155,8 @@ test('toda la página se recorre con el teclado y el foco siempre se ve', async 
     '#step',
     '#run',
     '#speed',
+    '#tab-code',
     'cm-content',
-    'memory-unit=word',
-    'memory-region=stack',
-    '#memory-follow-sp',
-    '#memory-goto-input',
-    '#memory-goto-button',
-    '#memory-previous',
-    '#memory-next',
-    '#memory-grid',
     'register-format=hex',
     '#console-output',
     '#console-input',
@@ -185,6 +184,66 @@ test('toda la página se recorre con el teclado y el foco siempre se ve', async 
     expect(seen, `se llega a ${key}`).toContain(key);
   }
   expect(seen.indexOf('skip-link')).toBe(0);
+  // Las vistas cerradas no están en el orden de tabulación: de la pestaña se pasa a su panel.
+  expect(seen).not.toContain('#tab-memory');
+  expect(seen).not.toContain('#memory-grid');
+});
+
+test('las pestañas se manejan con flechas, se recuerdan y el salto vuelve al código', async ({
+  page,
+}) => {
+  await open(page);
+  const tab = (id: string) => page.locator(`#tab-${id}`);
+  await expect(tab('code')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#view-code')).toBeVisible();
+
+  await tab('code').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(tab('processor')).toBeFocused();
+  await expect(tab('processor')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#view-processor')).toBeVisible();
+  await expect(page.locator('#view-code')).toBeHidden();
+  await page.keyboard.press('End');
+  await expect(tab('devices')).toBeFocused();
+  await expect(page.locator('#view-devices')).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(tab('code')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await expect(tab('cache')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowLeft');
+  await expect(tab('memory')).toHaveAttribute('aria-selected', 'true');
+  await expect(tab('memory')).toHaveAttribute('tabindex', '0');
+  await expect(tab('code')).toHaveAttribute('tabindex', '-1');
+
+  // Dentro de la vista abierta, Tab sigue por sus controles.
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#memory-unit input[value="word"]')).toBeFocused();
+
+  // Registros y consola están en todas las vistas, y los atajos funcionan desde cualquiera.
+  await expect(page.locator('#registers')).toBeVisible();
+  await expect(page.locator('#console-input')).toBeVisible();
+  await page.keyboard.press('F10');
+  await expect(page.locator('#run-status')).toContainText('ciclo 1 ·');
+
+  await page.reload();
+  await expect(page.locator('#run-status')).toContainText('listo');
+  await expect(tab('memory')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#view-memory')).toBeVisible();
+
+  // El enlace de salto abre el código aunque se esté en otra vista.
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.skip-link')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.cm-content')).toBeFocused();
+  await expect(tab('code')).toHaveAttribute('aria-selected', 'true');
+
+  // Cargar un ejemplo desde otra vista también lleva al código.
+  await tab('cache').click();
+  await page.locator('#examples-open').click();
+  await page.locator('.ex-pick[data-example="bucles"]').click();
+  await expect(tab('code')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.cm-content')).toBeFocused();
 });
 
 test('el enlace de salto lleva el foco al editor', async ({ page }) => {
@@ -207,7 +266,7 @@ test('en un móvil no hay scroll horizontal y todo sigue a mano', async ({ page 
   });
   expect(overflow).toBeLessThanOrEqual(0);
   await expect(page.locator('#listing')).toBeHidden();
-  for (const id of ['#model', '#step', '#run', '#speed', '#memory-goto-input', '#console-input']) {
+  for (const id of ['#model', '#step', '#run', '#speed', '#tab-code', '#console-input']) {
     const box = await page.locator(id).boundingBox();
     expect(box, id).not.toBeNull();
     if (box !== null) {
@@ -218,6 +277,20 @@ test('en un móvil no hay scroll horizontal y todo sigue a mano', async ({ page 
   await page.locator('#step').click();
   await expect(page.locator('#run-status')).toContainText('ciclo 1 ·');
   await expectAccessible(page, 'en pantalla estrecha');
+  // Las pestañas se desplazan dentro de su fila, nunca la página.
+  await page.locator('#tab-devices').click();
+  await expect(page.locator('#view-devices')).toBeVisible();
+  await page.locator('#tab-memory').click();
+  const goto = await page.locator('#memory-goto-input').boundingBox();
+  expect(goto).not.toBeNull();
+  if (goto !== null) {
+    expect(goto.x + goto.width).toBeLessThanOrEqual(360);
+  }
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    ),
+  ).toBeLessThanOrEqual(0);
 });
 
 test('con movimiento reducido no hay transiciones', async ({ page }) => {
