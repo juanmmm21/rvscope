@@ -176,7 +176,9 @@ npm run dev
 
 Shortcuts: <kbd>F10</kbd> step, <kbd>Shift</kbd>+<kbd>F10</kbd> step back, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> run or pause, <kbd>F9</kbd> toggle a breakpoint on the cursor line, <kbd>Ctrl</kbd>+<kbd>S</kbd> assemble now (it also reassembles as you type), <kbd>F2</kbd> open or close the instruction reference. With the memory table focused, the arrow keys move one row and <kbd>Page Up</kbd>/<kbd>Page Down</kbd> one page.
 
-The whole page works from the keyboard: the first <kbd>Tab</kbd> offers a skip link straight into the editor, and <kbd>Esc</kbd> then <kbd>Tab</kbd> leaves the editor (inside it, <kbd>Tab</kbd> indents). The theme follows the operating system unless you pin light or dark in the top bar; the choice is remembered and applied before the first paint. Both themes meet WCAG AA contrast, motion is limited to what `prefers-reduced-motion` allows, and the layout collapses to a single column on phones.
+The interface is split into five tabs: **Code** (editor and machine code), **Processor** (datapath and pipeline chart), **Memory**, **Cache** and **I/O** (peripherals). The registers and the console stay pinned beside whichever tab is open, and the run controls and shortcuts work from all of them; the open tab is remembered between visits.
+
+The whole page works from the keyboard: the first <kbd>Tab</kbd> offers a skip link straight into the editor (switching to the Code tab if needed), the arrow keys move between tabs, and <kbd>Esc</kbd> then <kbd>Tab</kbd> leaves the editor (inside it, <kbd>Tab</kbd> indents). The theme follows the operating system unless you pin light or dark in the top bar; the choice is remembered and applied before the first paint. Both themes meet WCAG AA contrast, motion is limited to what `prefers-reduced-motion` allows, and the layout collapses to a single column on phones.
 
 ### Supported assembly
 
