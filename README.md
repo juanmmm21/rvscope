@@ -2,6 +2,8 @@
 
 A RISC-V simulator for learning and writing assembly, built from scratch in Rust and compiled to WebAssembly so it runs entirely in the browser.
 
+**Try it live at [mrtz.app/rvscope](https://mrtz.app/rvscope/)** — nothing to install, and your programs never leave the browser.
+
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/workbench-light.png">
   <img alt="The rvscope workbench: the factorial example paused at cycle 14 on the five-stage pipeline with forwarding, with the editor, the machine code of every line, the register file and the run statistics" src="docs/screenshots/workbench-dark.png">
