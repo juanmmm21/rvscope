@@ -54,9 +54,15 @@ function pointStarts(set: RangeSet<GutterMarker>): number[] {
   return starts;
 }
 
+// Para cuando se sustituye el documento entero: los puntos no tienen a qué línea ir.
+export const clearBreakpointsEffect = StateEffect.define();
+
 const breakpointField = StateField.define<RangeSet<GutterMarker>>({
   create: () => RangeSet.empty,
   update(set, transaction) {
+    if (transaction.effects.some((effect) => effect.is(clearBreakpointsEffect))) {
+      return RangeSet.empty;
+    }
     let next = set.map(transaction.changes);
     for (const effect of transaction.effects) {
       if (effect.is(toggleBreakpointEffect)) {

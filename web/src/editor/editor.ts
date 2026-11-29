@@ -19,6 +19,7 @@ import type { ExecutionLocation } from '../run/location';
 import {
   breakpointLines,
   breakpointsChanged,
+  clearBreakpointsEffect,
   debugging,
   locationField,
   showLocation,
@@ -45,6 +46,8 @@ export interface EditorOptions {
 export interface SourceEditor {
   readonly view: EditorView;
   source(): string;
+  // Cambia todo el texto (se puede deshacer), quita los puntos de parada y vuelve al principio.
+  replaceSource(text: string): void;
   showReport(report: AssembleReport): void;
   breakpointLines(): number[];
   toggleBreakpointAtCursor(): void;
@@ -251,6 +254,13 @@ export function createEditor(options: EditorOptions): SourceEditor {
   return {
     view,
     source: () => view.state.doc.toString(),
+    replaceSource(text: string): void {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: text },
+        selection: { anchor: 0 },
+        effects: [clearBreakpointsEffect.of(null), EditorView.scrollIntoView(0, { y: 'start' })],
+      });
+    },
     showReport(report: AssembleReport): void {
       const diagnostics = setDiagnostics(view.state, toDiagnostics(view.state.doc, report.errors));
       const rows = report.ok ? listingRows(report.listing) : new Map<number, ListingRow>();
