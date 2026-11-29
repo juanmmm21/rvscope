@@ -2,6 +2,8 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  // En mrtz.app la web vive bajo /rvscope/; en local y en los tests, en la raíz.
+  base: process.env.RVSCOPE_BASE ?? '/',
   build: {
     target: 'es2022',
   },
