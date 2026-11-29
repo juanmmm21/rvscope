@@ -21,6 +21,9 @@ import { createEditor, type SourceEditor } from './editor/editor';
 import { DEFAULT_EXAMPLE, buildCatalog, findExample, type Example } from './examples/catalog';
 import { ExamplesDialog, type ExamplesElements } from './examples/dialog';
 import { exampleFiles } from './examples/sources';
+import { ProgramsDialog, type ProgramsElements } from './programs/dialog';
+import { decodeSharedFragment } from './programs/share';
+import { isEdited, readDraft, writeDraft, type Draft, type Origin } from './programs/store';
 import { referenceIndex } from './editor/reference';
 import { MemoryPanel, RegisterPanel, radioGroup, type MemoryElements } from './inspect/panels';
 import { breakpointAddresses, executionLocation, sourceMap, type SourceMap } from './run/location';
@@ -35,6 +38,8 @@ import { THEME_CHOICES, applyTheme, readTheme, storeTheme } from './theme/theme'
 // Lo bastante corto para que parezca inmediato y lo bastante largo para no ensamblar con
 // cada tecla.
 const ASSEMBLE_DELAY_MS = 250;
+// El borrador se guarda al dejar de escribir y, por si acaso, al salir de la página.
+const DRAFT_DELAY_MS = 500;
 
 function element<T extends HTMLElement>(selector: string, type: new () => T): T {
   const found = document.querySelector(selector);
@@ -43,6 +48,9 @@ function element<T extends HTMLElement>(selector: string, type: new () => T): T 
   }
   return found;
 }
+
+// Se pide con una función porque ya leer `window.localStorage` puede lanzar.
+const storage = (): Storage => window.localStorage;
 
 // El modelo elegido se recuerda entre visitas; si el almacenamiento no está disponible (modo
 // privado, cuota), simplemente se empieza por el de un ciclo.
@@ -64,6 +72,13 @@ function storeModel(id: string): void {
   } catch (error: unknown) {
     console.warn('rvscope: no se pudo guardar el modelo', error);
   }
+}
+
+function exampleDraft(example: Example): Draft {
+  return {
+    source: example.source,
+    origin: { kind: 'example', id: example.id, source: example.source },
+  };
 }
 
 function modelNote(model: ModelInfo): string {
@@ -141,6 +156,7 @@ interface Controls {
   readonly devices: DevicesElements;
   readonly cheatSheet: CheatSheetElements;
   readonly examples: ExamplesElements;
+  readonly programs: ProgramsElements;
 }
 
 function findControls(): Controls {
@@ -221,6 +237,22 @@ function findControls(): Controls {
       replace: element('#examples-replace', HTMLButtonElement),
       back: element('#examples-back', HTMLButtonElement),
     },
+    programs: {
+      open: element('#programs-open', HTMLButtonElement),
+      dialog: element('#programs', HTMLDialogElement),
+      close: element('#programs-close', HTMLButtonElement),
+      main: element('#programs-main', HTMLElement),
+      saveForm: element('#programs-save', HTMLFormElement),
+      name: element('#programs-name', HTMLInputElement),
+      list: element('#programs-list', HTMLElement),
+      link: element('#programs-link', HTMLInputElement),
+      copy: element('#programs-copy', HTMLButtonElement),
+      status: element('#programs-status', HTMLElement),
+      confirm: element('#programs-confirm', HTMLElement),
+      confirmText: element('#programs-confirm-text', HTMLElement),
+      accept: element('#programs-accept', HTMLButtonElement),
+      back: element('#programs-back', HTMLButtonElement),
+    },
   };
 }
 
@@ -238,8 +270,10 @@ class Workbench {
   readonly #devices: DevicesPanel;
   readonly #cheatSheet: CheatSheetPanel;
   readonly #examples: ExamplesDialog;
-  // Último ejemplo cargado y su texto tal cual, para saber si el editor tiene cambios.
-  #loadedExample: Example;
+  readonly #programs: ProgramsDialog;
+  // De dónde salió el texto del editor y cómo era al cargarlo, para saber si tiene cambios.
+  #origin: Origin;
+  #pendingDraft: number | undefined;
   // Etiquetas del último ensamblado correcto, para «Ir a» en la memoria.
   #labels: readonly Label[] = [];
   // Listado del último ensamblado correcto; `null` si hay errores o se editó después.
@@ -275,13 +309,31 @@ class Workbench {
     );
     this.#cheatSheet = new CheatSheetPanel(this.#ui.cheatSheet, core.cheatSheet);
     const examples = buildCatalog(exampleFiles);
-    this.#loadedExample = findExample(examples, DEFAULT_EXAMPLE);
+    // Al volver se sigue donde se dejó; la primera vez, el ejemplo de siempre.
+    const draft = readDraft(storage);
+    const initial = draft ?? exampleDraft(findExample(examples, DEFAULT_EXAMPLE));
+    this.#origin = initial.origin;
     this.#examples = new ExamplesDialog(this.#ui.examples, examples, {
-      loaded: () => this.#loadedExample.id,
-      edited: () => this.#editor.source() !== this.#loadedExample.source,
+      loaded: () => (this.#origin.kind === 'example' ? this.#origin.id : null),
+      edited: () => this.#edited(),
       load: (example) => {
-        this.#loadExample(example);
+        const { source, origin } = exampleDraft(example);
+        this.#loadSource(source, origin);
       },
+    });
+    this.#programs = new ProgramsDialog(this.#ui.programs, {
+      source: () => this.#editor.source(),
+      origin: () => this.#origin,
+      load: (source, origin) => {
+        this.#loadSource(source, origin);
+      },
+      saved: (origin) => {
+        this.#origin = origin;
+        this.#saveDraft();
+      },
+      storage,
+      currentUrl: () => window.location.href,
+      writeClipboard: (text) => navigator.clipboard.writeText(text),
     });
     this.#memory = new MemoryPanel(this.#ui.memory, (error) => {
       this.#fail(error);
@@ -310,7 +362,7 @@ class Workbench {
       listingParent: element('#listing', HTMLElement),
       vocabulary: core.vocabulary,
       references: referenceIndex(core.cheatSheet),
-      source: this.#loadedExample.source,
+      source: initial.source,
       onChange: () => {
         this.#sourceChanged();
       },
@@ -328,13 +380,59 @@ class Workbench {
     this.#editor.view.focus();
   }
 
+  // Programa que trae la dirección (`#code=...`). Si el editor tiene cambios sin guardar se
+  // pregunta antes; en cualquier caso el fragmento se quita, porque el programa ya pasa al
+  // borrador y al recargar no debe volver a pisarlo.
+  async openSharedLink(fragment: string): Promise<void> {
+    const shared = await decodeSharedFragment(fragment);
+    if (shared.kind === 'none') {
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.hash = '';
+    window.history.replaceState(window.history.state, '', url.pathname + url.search);
+    if (shared.kind === 'error') {
+      this.#programs.open(shared.message);
+      return;
+    }
+    if (shared.source === this.#editor.source()) {
+      return;
+    }
+    if (this.#edited()) {
+      this.#programs.confirmLink(shared.source);
+      return;
+    }
+    this.#loadSource(shared.source, { kind: 'link', source: shared.source });
+  }
+
+  // Sin cambios = el texto es el que se cargó, sea un ejemplo, un guardado o un enlace.
+  #edited(): boolean {
+    return isEdited(this.#editor.source(), this.#origin);
+  }
+
   // Se ensambla al momento (sin esperar a la pausa de escritura) y el foco vuelve al editor,
   // al principio del programa nuevo.
-  #loadExample(example: Example): void {
-    this.#loadedExample = example;
-    this.#editor.replaceSource(example.source);
+  #loadSource(source: string, origin: Origin): void {
+    this.#origin = origin;
+    this.#editor.replaceSource(source);
+    this.#saveDraft();
     this.#assemble();
     this.focusEditor();
+  }
+
+  #saveDraft(): void {
+    window.clearTimeout(this.#pendingDraft);
+    this.#pendingDraft = undefined;
+    const result = writeDraft(storage, { source: this.#editor.source(), origin: this.#origin });
+    if (!result.ok) {
+      console.warn(`rvscope: el borrador no se guardó. ${result.message}`);
+    }
+  }
+
+  flushDraft(): void {
+    if (this.#pendingDraft !== undefined) {
+      this.#saveDraft();
+    }
   }
 
   #setupModels(): void {
@@ -501,8 +599,8 @@ class Workbench {
   }
 
   #shortcut(event: KeyboardEvent): void {
-    // Con la ventana de ejemplos abierta, el banco de trabajo queda detrás y no responde.
-    if (this.#examples.isOpen) {
+    // Con una ventana abierta, el banco de trabajo queda detrás y no responde.
+    if (this.#examples.isOpen || this.#programs.isOpen) {
       return;
     }
     const mod = event.ctrlKey || event.metaKey;
@@ -556,6 +654,10 @@ class Workbench {
     this.#pendingAssembly = window.setTimeout(() => {
       this.#assemble();
     }, ASSEMBLE_DELAY_MS);
+    window.clearTimeout(this.#pendingDraft);
+    this.#pendingDraft = window.setTimeout(() => {
+      this.#saveDraft();
+    }, DRAFT_DELAY_MS);
   }
 
   #assemble(): void {
@@ -742,7 +844,6 @@ class Workbench {
 
 function setupTheme(): void {
   const root = document.documentElement;
-  const storage = (): Storage => window.localStorage;
   radioGroup(
     element('#theme', HTMLFieldSetElement),
     'theme',
@@ -763,6 +864,18 @@ async function boot(): Promise<void> {
     status.textContent = `núcleo ${core.version}`;
     status.dataset.state = 'ready';
     const workbench = new Workbench(core);
+    window.addEventListener('pagehide', () => {
+      workbench.flushDraft();
+    });
+    // Pegar otro enlace en la misma pestaña solo cambia el fragmento: no recarga la página.
+    window.addEventListener('hashchange', () => {
+      workbench.openSharedLink(window.location.hash).catch((error: unknown) => {
+        console.error('rvscope: no se pudo abrir el enlace', describeError(error));
+      });
+    });
+    workbench.openSharedLink(window.location.hash).catch((error: unknown) => {
+      console.error('rvscope: no se pudo abrir el enlace', describeError(error));
+    });
     element('.skip-link', HTMLAnchorElement).addEventListener('click', (event) => {
       event.preventDefault();
       workbench.focusEditor();
