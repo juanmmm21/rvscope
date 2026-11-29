@@ -261,6 +261,10 @@ impl Processor for DualIssue {
         &mut self.state.console
     }
 
+    fn set_switches(&mut self, switches: u16) {
+        crate::devices::set_switches(&mut self.state.memory, switches);
+    }
+
     fn awaiting_input(&self) -> bool {
         self.awaiting_input
     }

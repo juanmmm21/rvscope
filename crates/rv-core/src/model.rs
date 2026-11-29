@@ -172,6 +172,10 @@ impl Processor for Machine {
         self.inner_mut().console_mut()
     }
 
+    fn set_switches(&mut self, switches: u16) {
+        self.inner_mut().set_switches(switches);
+    }
+
     fn awaiting_input(&self) -> bool {
         self.inner().awaiting_input()
     }

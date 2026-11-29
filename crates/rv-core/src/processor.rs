@@ -120,6 +120,10 @@ pub trait Processor {
     /// Consola del programa, para darle entrada (la salida se lee en `state().console`).
     fn console_mut(&mut self) -> &mut Console;
 
+    /// Mueve los interruptores (ADR 0005). Es entrada del usuario: quien ejecuta apunta en qué
+    /// ciclo llega para repetirla igual.
+    fn set_switches(&mut self, switches: u16);
+
     /// Cierto si el último ciclo no avanzó porque una `ecall` espera entrada. Esos ciclos no
     /// cuentan: la traza es la misma tarde lo que tarde en llegar la entrada.
     fn awaiting_input(&self) -> bool;

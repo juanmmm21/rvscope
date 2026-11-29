@@ -6,6 +6,7 @@ use rv_asm::Program;
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::devices::touches_switches;
 use crate::map::{MapError, MemoryMap, SegmentKind};
 
 /// Las páginas solo existen cuando se escriben: un programa pequeño con la pila en 0x7fff_fff0
@@ -86,6 +87,8 @@ pub enum MemoryError {
         access: AccessKind,
         segment: SegmentKind,
     },
+    #[error("no se puede escribir en 0x{address:08x}: los interruptores son de solo lectura")]
+    ReadOnlyDevice { address: u32 },
 }
 
 impl MemoryError {
@@ -93,7 +96,8 @@ impl MemoryError {
         match *self {
             MemoryError::Unmapped { address, .. }
             | MemoryError::Misaligned { address, .. }
-            | MemoryError::PermissionDenied { address, .. } => address,
+            | MemoryError::PermissionDenied { address, .. }
+            | MemoryError::ReadOnlyDevice { address } => address,
         }
     }
 }
@@ -195,6 +199,15 @@ impl Memory {
             AccessKind::Load => region.permissions.read,
             AccessKind::Store => region.permissions.write,
         };
+        // Los interruptores los mueve el usuario (ADR 0005): si el programa pudiera escribirlos,
+        // se moverían solos en la pantalla.
+        if allowed
+            && access == AccessKind::Store
+            && region.kind == SegmentKind::Io
+            && touches_switches(address, size)
+        {
+            return Err(MemoryError::ReadOnlyDevice { address });
+        }
         if allowed {
             Ok(())
         } else {
