@@ -17,6 +17,7 @@ import { CheatSheetPanel, type CheatSheetElements } from './cheatsheet/panel';
 import { DatapathPanel, type DatapathElements } from './datapath/panel';
 import { PipelineTablePanel, type PipelineTableElements } from './pipeline/panel';
 import { CachePanel, type CacheElements } from './cache/panel';
+import { DevicesPanel, type DevicesElements } from './devices/panel';
 import { createEditor, type SourceEditor } from './editor/editor';
 import { referenceIndex } from './editor/reference';
 import { MemoryPanel, RegisterPanel, radioGroup, type MemoryElements } from './inspect/panels';
@@ -135,6 +136,7 @@ interface Controls {
   readonly datapath: DatapathElements;
   readonly pipeline: PipelineTableElements;
   readonly cache: CacheElements;
+  readonly devices: DevicesElements;
   readonly cheatSheet: CheatSheetElements;
 }
 
@@ -184,6 +186,16 @@ function findControls(): Controls {
       section: element('#cache', HTMLElement),
       body: element('#cache-body', HTMLElement),
     },
+    devices: {
+      section: element('#devices', HTMLElement),
+      map: element('#devices-map', HTMLElement),
+      leds: element('#devices-leds', HTMLElement),
+      ledsValue: element('#devices-leds-value', HTMLElement),
+      switches: element('#devices-switches', HTMLElement),
+      switchesValue: element('#devices-switches-value', HTMLElement),
+      display: element('#devices-display', HTMLCanvasElement),
+      displayCaption: element('#devices-display-caption', HTMLElement),
+    },
     cheatSheet: {
       toggle: element('#cheatsheet-toggle', HTMLButtonElement),
       drawer: element('#cheatsheet', HTMLElement),
@@ -210,6 +222,7 @@ class Workbench {
   readonly #datapath: DatapathPanel;
   readonly #pipeline: PipelineTablePanel;
   readonly #cache: CachePanel;
+  readonly #devices: DevicesPanel;
   readonly #cheatSheet: CheatSheetPanel;
   // Etiquetas del último ensamblado correcto, para «Ir a» en la memoria.
   #labels: readonly Label[] = [];
@@ -240,6 +253,9 @@ class Workbench {
       (error) => {
         this.#fail(error);
       },
+    );
+    this.#devices = new DevicesPanel(this.#ui.devices, core.deviceMap, (switches) =>
+      this.#moveSwitches(switches),
     );
     this.#cheatSheet = new CheatSheetPanel(this.#ui.cheatSheet, core.cheatSheet);
     this.#memory = new MemoryPanel(this.#ui.memory, (error) => {
@@ -359,6 +375,21 @@ class Workbench {
   }
 
   // Lo medido con otra configuración no vale: el núcleo reinicia el programa al cambiarla.
+  // Mover un interruptor es entrada del usuario: la sesión lo apunta en el paso actual y la
+  // ejecución continua lo ve en su siguiente lectura.
+  #moveSwitches(switches: number): boolean {
+    try {
+      this.#machine.setSwitches(switches);
+    } catch (error: unknown) {
+      this.#fail(error);
+      return false;
+    }
+    if (!this.#runner.running) {
+      this.#render();
+    }
+    return true;
+  }
+
   #configureCache(kind: CacheKind, settings: CacheSettings | null): boolean {
     this.#runner.stop();
     this.#resumeAfterInput = false;
@@ -627,6 +658,7 @@ class Workbench {
       this.#memory.clear();
       this.#renderDatapath(null);
       this.#cache.render(null);
+      this.#devices.render(null, null);
       return;
     }
     let snapshot: Snapshot;
@@ -653,6 +685,7 @@ class Workbench {
     this.#registers.render(snapshot);
     this.#renderDatapath(snapshot);
     this.#cache.render(() => this.#machine.caches());
+    this.#devices.render(snapshot, () => this.#machine.display());
     this.#memory.render(snapshot, {
       labels: this.#labels,
       registers: this.#core.registers,

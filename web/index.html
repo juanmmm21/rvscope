@@ -212,6 +212,32 @@
         </p>
         <div id="cache-body" class="cache-body"></div>
       </section>
+      <section id="devices" class="panel devices" aria-labelledby="devices-title">
+        <div class="panel-head">
+          <h2 class="label" id="devices-title">Periféricos</h2>
+        </div>
+        <div id="devices-map" class="devices-note"></div>
+        <div class="devices-body">
+          <div class="device">
+            <div class="device-head">
+              <h3 class="label" id="devices-leds-title">LEDs</h3>
+              <span id="devices-leds-value" class="device-value"></span>
+            </div>
+            <div id="devices-leds" class="device-bits" role="img"></div>
+          </div>
+          <div class="device">
+            <div class="device-head">
+              <h3 class="label" id="devices-switches-title">Interruptores</h3>
+              <span id="devices-switches-value" class="device-value"></span>
+            </div>
+            <div id="devices-switches" class="device-bits" role="group"></div>
+          </div>
+          <figure class="device device-display">
+            <canvas id="devices-display" role="img"></canvas>
+            <figcaption id="devices-display-caption" class="datapath-caption"></figcaption>
+          </figure>
+        </div>
+      </section>
     </main>
     <aside id="cheatsheet" class="cheatsheet" aria-labelledby="cheatsheet-title" hidden>
       <div class="cheatsheet-head">
