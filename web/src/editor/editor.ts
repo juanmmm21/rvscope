@@ -1,4 +1,10 @@
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+  isolateHistory,
+} from '@codemirror/commands';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { lintGutter, lintKeymap, setDiagnostics } from '@codemirror/lint';
 import { EditorState, StateEffect, StateField, type Extension } from '@codemirror/state';
@@ -259,6 +265,9 @@ export function createEditor(options: EditorOptions): SourceEditor {
         changes: { from: 0, to: view.state.doc.length, insert: text },
         selection: { anchor: 0 },
         effects: [clearBreakpointsEffect.of(null), EditorView.scrollIntoView(0, { y: 'start' })],
+        // Paso propio en el historial: si no, al cargar justo después de teclear, Ctrl+Z
+        // desharía también lo tecleado y no devolvería el texto de antes.
+        annotations: isolateHistory.of('full'),
       });
     },
     showReport(report: AssembleReport): void {
