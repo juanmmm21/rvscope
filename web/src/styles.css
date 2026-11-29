@@ -1820,6 +1820,101 @@ button.switch {
   gap: 0.5rem;
 }
 
+/* Ventana de ejemplos: una lista de filas separadas por rayas finas, sin tarjetas. */
+.examples {
+  width: min(36rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.examples::backdrop {
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+
+.examples-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.examples-head h2 {
+  margin: 0;
+  font-weight: 400;
+}
+
+.ex-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ex-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.ex-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.15rem 1rem;
+  width: 100%;
+  padding: 0.7rem 1.25rem;
+  border: 0;
+  text-align: left;
+  font: inherit;
+}
+
+.ex-pick:focus-visible {
+  outline-offset: -2px;
+}
+
+.ex-title {
+  font-weight: 500;
+}
+
+.ex-file {
+  align-self: baseline;
+  /* Es un nombre de fichero: se escribe tal cual, sin las mayúsculas de las etiquetas. */
+  text-transform: none;
+}
+
+.ex-summary {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.ex-state {
+  grid-column: 1 / -1;
+}
+
+.ex-state:empty {
+  display: none;
+}
+
+.ex-pick[aria-current='true'] {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.examples-confirm {
+  padding: 0.75rem 1.25rem 1rem;
+}
+
+.examples-confirm p {
+  margin: 0 0 0.9rem;
+}
+
+.examples-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 /* Chuleta en papel: solo existe al imprimir. Una hoja A4 en blanco y negro, en tres columnas y
    con letra pequeña, que es lo que cabe en el papel que se lleva a clase. Colores fijos y no los
    del tema: en modo oscuro también tiene que salir negro sobre blanco. */

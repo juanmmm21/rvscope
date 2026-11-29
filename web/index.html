@@ -26,6 +26,15 @@
       <div class="topbar-end">
         <button
           type="button"
+          id="examples-open"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+          aria-controls="examples"
+        >
+          Ejemplos
+        </button>
+        <button
+          type="button"
           id="cheatsheet-toggle"
           aria-expanded="false"
           aria-controls="cheatsheet"
@@ -275,6 +284,26 @@
       ></div>
     </aside>
     <div id="cheatsheet-paper" class="paper"></div>
+    <dialog id="examples" class="examples" aria-labelledby="examples-title">
+      <div class="examples-head">
+        <h2 class="label" id="examples-title">Ejemplos</h2>
+        <button type="button" id="examples-close" aria-keyshortcuts="Escape">Cerrar</button>
+      </div>
+      <div id="examples-list" class="examples-list"></div>
+      <div
+        id="examples-confirm"
+        class="examples-confirm"
+        role="group"
+        aria-labelledby="examples-confirm-text"
+        hidden
+      >
+        <p id="examples-confirm-text"></p>
+        <div class="examples-actions">
+          <button type="button" id="examples-replace" class="primary">Cargar el ejemplo</button>
+          <button type="button" id="examples-back">Volver</button>
+        </div>
+      </div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -1,5 +1,4 @@
 import './styles.css';
-import factorialSource from '../../examples/factorial.s?raw';
 import {
   loadCore,
   type AssembleReport,
@@ -19,6 +18,9 @@ import { PipelineTablePanel, type PipelineTableElements } from './pipeline/panel
 import { CachePanel, type CacheElements } from './cache/panel';
 import { DevicesPanel, type DevicesElements } from './devices/panel';
 import { createEditor, type SourceEditor } from './editor/editor';
+import { DEFAULT_EXAMPLE, buildCatalog, findExample, type Example } from './examples/catalog';
+import { ExamplesDialog, type ExamplesElements } from './examples/dialog';
+import { exampleFiles } from './examples/sources';
 import { referenceIndex } from './editor/reference';
 import { MemoryPanel, RegisterPanel, radioGroup, type MemoryElements } from './inspect/panels';
 import { breakpointAddresses, executionLocation, sourceMap, type SourceMap } from './run/location';
@@ -138,6 +140,7 @@ interface Controls {
   readonly cache: CacheElements;
   readonly devices: DevicesElements;
   readonly cheatSheet: CheatSheetElements;
+  readonly examples: ExamplesElements;
 }
 
 function findControls(): Controls {
@@ -208,6 +211,16 @@ function findControls(): Controls {
       searchStatus: element('#cheatsheet-search-status', HTMLElement),
       body: element('#cheatsheet-body', HTMLElement),
     },
+    examples: {
+      open: element('#examples-open', HTMLButtonElement),
+      dialog: element('#examples', HTMLDialogElement),
+      close: element('#examples-close', HTMLButtonElement),
+      list: element('#examples-list', HTMLElement),
+      confirm: element('#examples-confirm', HTMLElement),
+      confirmText: element('#examples-confirm-text', HTMLElement),
+      replace: element('#examples-replace', HTMLButtonElement),
+      back: element('#examples-back', HTMLButtonElement),
+    },
   };
 }
 
@@ -224,6 +237,9 @@ class Workbench {
   readonly #cache: CachePanel;
   readonly #devices: DevicesPanel;
   readonly #cheatSheet: CheatSheetPanel;
+  readonly #examples: ExamplesDialog;
+  // Último ejemplo cargado y su texto tal cual, para saber si el editor tiene cambios.
+  #loadedExample: Example;
   // Etiquetas del último ensamblado correcto, para «Ir a» en la memoria.
   #labels: readonly Label[] = [];
   // Listado del último ensamblado correcto; `null` si hay errores o se editó después.
@@ -258,6 +274,15 @@ class Workbench {
       this.#moveSwitches(switches),
     );
     this.#cheatSheet = new CheatSheetPanel(this.#ui.cheatSheet, core.cheatSheet);
+    const examples = buildCatalog(exampleFiles);
+    this.#loadedExample = findExample(examples, DEFAULT_EXAMPLE);
+    this.#examples = new ExamplesDialog(this.#ui.examples, examples, {
+      loaded: () => this.#loadedExample.id,
+      edited: () => this.#editor.source() !== this.#loadedExample.source,
+      load: (example) => {
+        this.#loadExample(example);
+      },
+    });
     this.#memory = new MemoryPanel(this.#ui.memory, (error) => {
       this.#fail(error);
     });
@@ -285,7 +310,7 @@ class Workbench {
       listingParent: element('#listing', HTMLElement),
       vocabulary: core.vocabulary,
       references: referenceIndex(core.cheatSheet),
-      source: factorialSource,
+      source: this.#loadedExample.source,
       onChange: () => {
         this.#sourceChanged();
       },
@@ -301,6 +326,15 @@ class Workbench {
   // El enlace apunta al contenedor (funciona sin JS); el foco tiene que ir al área editable.
   focusEditor(): void {
     this.#editor.view.focus();
+  }
+
+  // Se ensambla al momento (sin esperar a la pausa de escritura) y el foco vuelve al editor,
+  // al principio del programa nuevo.
+  #loadExample(example: Example): void {
+    this.#loadedExample = example;
+    this.#editor.replaceSource(example.source);
+    this.#assemble();
+    this.focusEditor();
   }
 
   #setupModels(): void {
@@ -467,6 +501,10 @@ class Workbench {
   }
 
   #shortcut(event: KeyboardEvent): void {
+    // Con la ventana de ejemplos abierta, el banco de trabajo queda detrás y no responde.
+    if (this.#examples.isOpen) {
+      return;
+    }
     const mod = event.ctrlKey || event.metaKey;
     let action: (() => void) | null = null;
     if (event.key === 'F9' && !mod && !event.altKey) {
