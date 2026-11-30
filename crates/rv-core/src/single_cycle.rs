@@ -102,6 +102,7 @@ impl SingleCycle {
                 pc,
                 word,
                 instruction,
+                compressed: decoded.compressed,
                 operands: [rs1, rs2],
                 next_pc: execution.next_pc,
                 result,
@@ -189,7 +190,7 @@ impl Processor for SingleCycle {
                 // La instrucción que falla no deja nada calculado: se enseña con lo que se
                 // pueda buscar y decodificar de ella.
                 let mut slot = match self.state.memory.fetch_instruction(pc, self.state.isa) {
-                    Ok(word) => Slot::fetched(pc, word, SlotState::Active),
+                    Ok(word) => Slot::fetched(pc, word, self.state.isa, SlotState::Active),
                     Err(_) => Slot::fault(pc, trap, SlotState::Active),
                 };
                 slot.trap = Some(trap);

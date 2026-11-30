@@ -169,7 +169,7 @@ mod tests {
     use super::*;
     use crate::processor::Trap;
     use crate::view::{Progress, SlotState, Stage};
-    use rv_isa::Instruction;
+    use rv_isa::{Instruction, Isa};
 
     fn slot(source: &str, stage: Stage, operands: [u32; 2], next_pc: u32) -> Slot {
         let instruction: Instruction = rv_asm::assemble(source).unwrap().listing[0].instruction;
@@ -177,6 +177,7 @@ mod tests {
             pc: 0x100,
             word: instruction.encode().unwrap(),
             instruction,
+            compressed: None,
             operands,
             next_pc,
             result: None,
@@ -249,7 +250,8 @@ mod tests {
             .encode()
             .unwrap();
         for word in [word, 0] {
-            let wires = Wires::of(&Slot::fetched(0x100, word, SlotState::Active)).unwrap();
+            let wires =
+                Wires::of(&Slot::fetched(0x100, word, Isa::RV32IM, SlotState::Active)).unwrap();
             assert_eq!(wires.pc_plus_4, 0x104);
             assert_eq!(
                 (wires.immediate, wires.alu, wires.target),

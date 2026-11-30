@@ -197,9 +197,10 @@ fn oldest_first(view: &PipelineView) -> impl Iterator<Item = (Stage, usize, &Slo
 mod tests {
     use super::*;
     use crate::view::StageView;
+    use rv_isa::Isa;
 
     fn slot(pc: u32, state: SlotState) -> Option<Slot> {
-        Some(Slot::fetched(pc, 0x0000_0013, state))
+        Some(Slot::fetched(pc, 0x0000_0013, Isa::RV32IM, state))
     }
 
     /// Vista de 5 etapas de una vía con `slots` de IF a WB.

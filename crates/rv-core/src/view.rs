@@ -3,10 +3,10 @@
 //! y los valores de los cables. La interfaz pinta la ruta de datos y la tabla del pipeline con
 //! esto, sin saber cómo está hecho el modelo por dentro.
 
-use rv_isa::{Instruction, Reg};
+use rv_isa::{CompressedInstruction, Instruction, Isa, Reg};
 use serde::Serialize;
 
-use crate::exec::{AluSource, Operation};
+use crate::exec::{AluSource, Decoded, Operation};
 use crate::pipeline::Bypass;
 use crate::processor::{DataAccess, RegisterWrite, Retired, Trap};
 
@@ -156,7 +156,10 @@ pub struct Slot {
     pub pc: u32,
     /// `None` si la búsqueda falló o la instrucción viaja ya como un fallo sin su palabra.
     pub word: Option<u32>,
+    /// Lo que se ejecuta: en una comprimida, su expansión.
     pub instruction: Option<Instruction>,
+    /// La forma comprimida tal como se escribió, si lo es (ADR 0007).
+    pub compressed: Option<CompressedInstruction>,
     pub state: SlotState,
     /// Solo a partir de ID: IF aún no ha decodificado.
     pub control: Option<Control>,
@@ -175,10 +178,12 @@ pub struct Slot {
 
 impl Slot {
     /// Hueco con solo lo que se sabe de una instrucción recién buscada.
-    pub(crate) fn fetched(pc: u32, word: u32, state: SlotState) -> Slot {
+    pub(crate) fn fetched(pc: u32, word: u32, isa: Isa, state: SlotState) -> Slot {
+        let decoded = Decoded::decode(word, isa).ok();
         Slot {
             word: Some(word),
-            instruction: Instruction::decode(word).ok(),
+            instruction: decoded.map(|decoded| decoded.instruction),
+            compressed: decoded.and_then(|decoded| decoded.compressed),
             ..Slot::bare(pc, state)
         }
     }
@@ -218,6 +223,7 @@ impl Slot {
         Slot {
             word: Some(progress.word),
             instruction: Some(instruction),
+            compressed: progress.compressed,
             control: Some(control),
             rs1: operand(
                 control.reads_rs1,
@@ -244,6 +250,7 @@ impl Slot {
             pc,
             word: None,
             instruction: None,
+            compressed: None,
             state,
             control: None,
             rs1: None,
@@ -270,6 +277,7 @@ pub(crate) struct Progress {
     pub(crate) pc: u32,
     pub(crate) word: u32,
     pub(crate) instruction: Instruction,
+    pub(crate) compressed: Option<CompressedInstruction>,
     /// `rs1` y `rs2`: leídos en ID y, desde EX, ya adelantados.
     pub(crate) operands: [u32; 2],
     pub(crate) next_pc: u32,
@@ -380,6 +388,7 @@ mod tests {
             pc: 0,
             word: 0,
             instruction: addi,
+            compressed: None,
             operands: [5, 0],
             next_pc: 4,
             result: Some(8),

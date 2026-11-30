@@ -2,10 +2,10 @@
 //! instrucción entre etapas y el trabajo de ID, MEM y WB, que no cambia entre modelos. Lo que
 //! sí cambia (cuántas vías, la unidad de riesgos) vive en cada modelo.
 
-use rv_isa::{Instruction, Reg};
+use rv_isa::{CompressedInstruction, Instruction, Isa, Reg, is_compressed};
 use serde::Serialize;
 
-use crate::exec::{Operation, access_memory};
+use crate::exec::{Decoded, Operation, Placement, access_memory};
 use crate::memory::Memory;
 use crate::processor::{DataAccess, Halt, RegisterWrite, Retired, Trap};
 use crate::state::{ArchState, Registers};
@@ -31,11 +31,21 @@ pub(crate) enum Latch<T> {
     Fault(Halt),
 }
 
-/// IF/ID: la palabra buscada, sin decodificar.
+/// IF/ID: la palabra buscada, sin decodificar, y cuántos bytes ocupa. IF necesita la longitud
+/// para saber dónde buscar la siguiente: con C, mira solo los dos bits bajos (ADR 0007).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Fetched {
     pub(crate) pc: u32,
     pub(crate) word: u32,
+    pub(crate) length: u32,
+    pub(crate) isa: Isa,
+}
+
+impl Fetched {
+    /// Dirección de la instrucción de detrás si no hay salto: lo que predice IF.
+    pub(crate) fn fallthrough(&self) -> u32 {
+        self.pc.wrapping_add(self.length)
+    }
 }
 
 /// Instrucción decodificada que avanza por ID/EX, EX/MEM y MEM/WB. Cada etapa rellena lo suyo:
@@ -44,7 +54,10 @@ pub(crate) struct Fetched {
 pub(crate) struct Uop {
     pub(crate) pc: u32,
     pub(crate) word: u32,
+    /// Lo que se ejecuta: en una comprimida, su expansión.
     pub(crate) instruction: Instruction,
+    pub(crate) compressed: Option<CompressedInstruction>,
+    pub(crate) alignment: u32,
     pub(crate) operation: Operation,
     pub(crate) rs1: u32,
     pub(crate) rs2: u32,
@@ -60,8 +73,30 @@ impl Latch<Fetched> {
         match self {
             Latch::Bubble => None,
             Latch::Fault(halt) => Some(Slot::fault(halt.pc, halt.trap, state)),
-            Latch::Holds(fetched) => Some(Slot::fetched(fetched.pc, fetched.word, state)),
+            Latch::Holds(fetched) => {
+                Some(Slot::fetched(fetched.pc, fetched.word, fetched.isa, state))
+            }
         }
+    }
+}
+
+impl Uop {
+    pub(crate) fn length(&self) -> u32 {
+        if self.compressed.is_some() { 2 } else { 4 }
+    }
+
+    /// Dónde está, para EX: el enlace y el `pc` siguiente son `pc + length`.
+    pub(crate) fn placement(&self) -> Placement {
+        Placement {
+            pc: self.pc,
+            length: self.length(),
+            alignment: self.alignment,
+        }
+    }
+
+    /// `pc` que IF supuso detrás de esta instrucción: si EX calcula otro, hay que vaciar.
+    pub(crate) fn fallthrough(&self) -> u32 {
+        self.pc.wrapping_add(self.length())
     }
 }
 
@@ -83,6 +118,7 @@ impl Latch<Uop> {
                     pc: uop.pc,
                     word: uop.word,
                     instruction: uop.instruction,
+                    compressed: uop.compressed,
                     operands: [uop.rs1, uop.rs2],
                     next_pc: uop.next_pc,
                     result: uop.result,
@@ -145,11 +181,21 @@ pub(crate) enum WriteBack {
     AwaitingInput,
 }
 
-/// IF: busca la palabra de `pc`. Un fallo de búsqueda puede ser de un camino que un salto
-/// anterior aún va a vaciar, así que no para nada hasta llegar a WB.
-pub(crate) fn fetch(memory: &Memory, pc: u32) -> Latch<Fetched> {
-    match memory.fetch(pc) {
-        Ok(word) => Latch::Holds(Fetched { pc, word }),
+/// IF: busca la instrucción de `pc`, de 2 o 4 bytes según la ISA. Un fallo de búsqueda puede
+/// ser de un camino que un salto anterior aún va a vaciar, así que no para nada hasta llegar a
+/// WB.
+pub(crate) fn fetch(memory: &Memory, pc: u32, isa: Isa) -> Latch<Fetched> {
+    match memory.fetch_instruction(pc, isa) {
+        Ok(word) => Latch::Holds(Fetched {
+            pc,
+            word,
+            length: if isa.compressed && is_compressed(word as u16) {
+                2
+            } else {
+                4
+            },
+            isa,
+        }),
         Err(error) => Latch::Fault(Halt {
             pc,
             trap: Trap::Memory(error),
@@ -171,10 +217,11 @@ pub(crate) fn decode(fetched: Latch<Fetched>, registers: &Registers) -> Latch<Uo
             trap,
         })
     };
-    let instruction = match Instruction::decode(fetched.word) {
-        Ok(instruction) => instruction,
+    let decoded = match Decoded::decode(fetched.word, fetched.isa) {
+        Ok(decoded) => decoded,
         Err(error) => return fault(Trap::Decode(error)),
     };
+    let instruction = decoded.instruction;
     let operation = Operation::of(instruction.mnemonic);
     if operation == Operation::Ebreak {
         return fault(Trap::Breakpoint);
@@ -183,10 +230,12 @@ pub(crate) fn decode(fetched: Latch<Fetched>, registers: &Registers) -> Latch<Uo
         pc: fetched.pc,
         word: fetched.word,
         instruction,
+        compressed: decoded.compressed,
+        alignment: fetched.isa.instruction_alignment(),
         operation,
         rs1: registers.read(instruction.rs1),
         rs2: registers.read(instruction.rs2),
-        next_pc: fetched.pc.wrapping_add(4),
+        next_pc: fetched.fallthrough(),
         result: None,
         address: None,
         data_access: None,
@@ -240,7 +289,7 @@ pub(crate) fn write_back(state: &mut ArchState, uop: &Uop) -> Result<WriteBack, 
             word: uop.word,
             instruction: uop.instruction,
             next_pc: uop.next_pc,
-            compressed: None,
+            compressed: uop.compressed,
             register_write: register_write.or(ecall_write),
             data_access: uop.data_access,
         },

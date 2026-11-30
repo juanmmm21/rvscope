@@ -8,7 +8,7 @@
 use rv_asm::Program;
 use rv_isa::Reg;
 
-use crate::exec::{Placement, execute};
+use crate::exec::execute;
 use crate::map::MapError;
 use crate::pipeline::{
     Bypass, Fetched, Latch, Uop, WriteBack, decode, fetch, memory_stage, write_back,
@@ -156,7 +156,7 @@ impl FiveStage {
         match execute(
             uop.operation,
             &uop.instruction,
-            Placement::word(uop.pc),
+            uop.placement(),
             uop.rs1,
             uop.rs2,
         ) {
@@ -165,7 +165,7 @@ impl FiveStage {
                 uop.result = execution.result;
                 uop.address = execution.address;
                 let redirect =
-                    (execution.next_pc != uop.pc.wrapping_add(4)).then_some(execution.next_pc);
+                    (execution.next_pc != uop.fallthrough()).then_some(execution.next_pc);
                 (Latch::Holds(uop), bypasses, redirect)
             }
             Err(trap) => (Latch::Fault(Halt { pc: uop.pc, trap }), bypasses, None),
@@ -174,9 +174,9 @@ impl FiveStage {
 
     /// IF: busca en `fetch_pc` y avanza si lo consigue.
     fn fetch_stage(&mut self) -> Latch<Fetched> {
-        let fetched = fetch(&self.state.memory, self.fetch_pc);
-        if let Latch::Holds(_) = fetched {
-            self.fetch_pc = self.fetch_pc.wrapping_add(4);
+        let fetched = fetch(&self.state.memory, self.fetch_pc, self.state.isa);
+        if let Latch::Holds(instruction) = fetched {
+            self.fetch_pc = instruction.fallthrough();
         }
         fetched
     }
@@ -290,7 +290,7 @@ impl Processor for FiveStage {
                 let fetching = if mem_wb.blocks_fetch() {
                     None
                 } else {
-                    fetch(&self.state.memory, fetching_pc).slot(SlotState::Flushed)
+                    fetch(&self.state.memory, fetching_pc, self.state.isa).slot(SlotState::Flushed)
                 };
                 self.stats.flushed += u64::from(decoding.is_some()) + u64::from(fetching.is_some());
                 (Latch::Bubble, Latch::Bubble, decoding, fetching)
@@ -305,7 +305,8 @@ impl Processor for FiveStage {
                     let fetching = if ex_mem.blocks_fetch() || mem_wb.blocks_fetch() {
                         None
                     } else {
-                        fetch(&self.state.memory, fetching_pc).slot(SlotState::Stalled)
+                        fetch(&self.state.memory, fetching_pc, self.state.isa)
+                            .slot(SlotState::Stalled)
                     };
                     (Latch::Bubble, self.if_id, decoding, fetching)
                 } else {
@@ -879,5 +880,73 @@ mod tests {
                 assert_eq!(bypasses(&cpu), [None, None]);
             }
         }
+    }
+
+    fn program_c(source: &str) -> Program {
+        rv_asm::assemble_with_isa(source, rv_asm::Layout::default(), rv_isa::Isa::RV32IMC).unwrap()
+    }
+
+    /// Con C, igual que `assert_model_matches_single_cycle`.
+    fn assert_compressed_matches_single_cycle(source: &str, hazards: Hazards) -> FiveStage {
+        let program = program_c(source);
+        let mut reference = SingleCycle::new(&program).unwrap();
+        let mut pipelined = FiveStage::new(&program, hazards).unwrap();
+        assert_eq!(trace(&mut pipelined), trace(&mut reference));
+        assert_eq!(pipelined.state(), reference.state());
+        assert_eq!(pipelined.halt(), reference.halt());
+        pipelined
+    }
+
+    #[test]
+    fn fetch_advances_by_the_length_of_each_instruction() {
+        // 2, 4, 2, 4 y 2 bytes: las de 32 bits empiezan en `pc % 4 == 2` y en 8.
+        let source = "c.li a0, 1\naddi a1, zero, 2\nc.li a2, 3\naddi a3, zero, 4\nc.ebreak\n";
+        let mut cpu = FiveStage::new(&program_c(source), Hazards::Ignore).unwrap();
+        for _ in 0..4 {
+            assert!(cpu.step().is_empty());
+        }
+        assert_eq!(pcs(&cpu), [Some(8), Some(6), Some(2), Some(0), None]);
+        let retired = cpu.step();
+        assert_eq!(retired[0].next_pc, 2);
+        assert!(retired[0].compressed.is_some());
+        assert_eq!(pcs(&cpu), [Some(12), Some(8), Some(6), Some(2), Some(0)]);
+        // IF ya enseña la comprimida que ha buscado, con su expansión.
+        let fetching = cpu.view().stages[0].lanes[0].unwrap();
+        assert_eq!(
+            fetching.compressed.map(|c| c.mnemonic.name()),
+            Some("c.ebreak")
+        );
+        assert_eq!(
+            fetching.instruction.map(|i| i.mnemonic),
+            Some(rv_isa::Mnemonic::Ebreak)
+        );
+        assert_compressed_matches_single_cycle(source, Hazards::Ignore);
+    }
+
+    #[test]
+    fn compressed_branches_flush_only_when_taken() {
+        for (start, flushed, a1) in [(0, 0, 1), (1, 2, 0)] {
+            let source = format!(
+                "c.li a0, {start}\nnop\nnop\nc.bnez a0, skip\nc.li a1, 1\n\
+                 skip: c.li a7, 10\necall\n"
+            );
+            // Sin riesgos de datos, también el modelo sin detección da lo mismo.
+            for hazards in [Hazards::Ignore, Hazards::Stall, Hazards::Forward] {
+                let cpu = assert_compressed_matches_single_cycle(&source, hazards);
+                assert_eq!(cpu.stats().flushed, flushed, "{source}");
+                assert_eq!(read(&cpu, "a1"), a1, "{source}");
+            }
+        }
+    }
+
+    #[test]
+    fn compressed_links_and_forwarding_match_the_single_cycle_model() {
+        // `c.jal` enlaza `pc + 2`; `c.mv` y `c.add` reciben valores adelantados.
+        let source = "c.li a0, 3\nc.jal twice\nc.mv a2, a0\nc.li a7, 10\necall\n\
+                      twice: c.add a0, a0\nc.mv a1, ra\nc.jr ra\n";
+        let cpu = assert_compressed_matches_single_cycle(source, Hazards::Forward);
+        assert_eq!(read(&cpu, "a2"), 6);
+        assert_eq!(read(&cpu, "a1"), 4);
+        assert_compressed_matches_single_cycle(source, Hazards::Stall);
     }
 }

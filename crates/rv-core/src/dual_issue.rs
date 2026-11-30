@@ -6,7 +6,7 @@
 use rv_asm::Program;
 use rv_isa::Reg;
 
-use crate::exec::{Operation, Placement, execute};
+use crate::exec::{Operation, execute};
 use crate::map::MapError;
 use crate::pipeline::{
     Bypass, Fetched, Latch, Uop, WriteBack, decode, fetch, memory_stage, write_back,
@@ -114,7 +114,7 @@ impl DualIssue {
         match execute(
             uop.operation,
             &uop.instruction,
-            Placement::word(uop.pc),
+            uop.placement(),
             uop.rs1,
             uop.rs2,
         ) {
@@ -123,7 +123,7 @@ impl DualIssue {
                 uop.result = execution.result;
                 uop.address = execution.address;
                 let redirect =
-                    (execution.next_pc != uop.pc.wrapping_add(4)).then_some(execution.next_pc);
+                    (execution.next_pc != uop.fallthrough()).then_some(execution.next_pc);
                 (Latch::Holds(uop), bypasses, redirect)
             }
             Err(trap) => (Latch::Fault(Halt { pc: uop.pc, trap }), bypasses, None),
@@ -230,11 +230,11 @@ impl DualIssue {
         window[..remaining.len()].copy_from_slice(remaining);
         for slot in remaining.len()..2 {
             let pc = self.fetch_pc;
-            let latch = fetch(&self.state.memory, pc);
+            let latch = fetch(&self.state.memory, pc, self.state.isa);
             window[slot] = latch;
             fetched[slot] = true;
             match latch {
-                Latch::Holds(_) => self.fetch_pc = pc.wrapping_add(4),
+                Latch::Holds(instruction) => self.fetch_pc = instruction.fallthrough(),
                 Latch::Bubble | Latch::Fault(_) => break,
             }
         }
@@ -696,5 +696,45 @@ mod tests {
         let mut second = boot(factorial);
         assert_eq!(cycles(&mut first), cycles(&mut second));
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn instructions_of_different_lengths_pair_up() {
+        // 2, 4, 2, 2, 4 y 4 bytes: la ventana busca cada una detrás de la anterior, sin
+        // pares alineados a nada.
+        let source = format!(
+            "c.li a0, 1\naddi a1, zero, 2\nc.li a2, 3\nc.li a3, 4\naddi a4, zero, 5\n{EXIT}"
+        );
+        let program =
+            rv_asm::assemble_with_isa(&source, rv_asm::Layout::default(), rv_isa::Isa::RV32IMC)
+                .unwrap();
+        let mut reference = SingleCycle::new(&program).unwrap();
+        let mut cpu = DualIssue::new(&program).unwrap();
+        let mut groups = Vec::new();
+        let mut retired = Vec::new();
+        for _ in 0..100 {
+            if cpu.halt().is_some() {
+                break;
+            }
+            retired.extend(cpu.step());
+            let ex = pcs(&cpu)[2];
+            if ex != [None, None] {
+                groups.push(ex);
+            }
+        }
+        assert_eq!(
+            groups,
+            [
+                [Some(0), Some(2)],
+                [Some(6), Some(8)],
+                [Some(10), Some(14)],
+                [Some(18), None],
+            ]
+        );
+        let expected: Vec<Retired> = cycles(&mut reference).into_iter().flatten().collect();
+        assert_eq!(retired, expected);
+        assert_eq!(cpu.state(), reference.state());
+        assert_eq!(cpu.stats().dual_issues, 3);
+        assert_eq!(cpu.stats().flushed, 0);
     }
 }

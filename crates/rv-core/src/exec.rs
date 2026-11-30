@@ -245,15 +245,6 @@ pub struct Placement {
 }
 
 impl Placement {
-    /// Instrucción de 4 bytes en RV32IM, sin la extensión C.
-    pub fn word(pc: u32) -> Placement {
-        Placement {
-            pc,
-            length: 4,
-            alignment: Isa::RV32IM.instruction_alignment(),
-        }
-    }
-
     pub fn of(pc: u32, decoded: &Decoded, isa: Isa) -> Placement {
         Placement {
             pc,
