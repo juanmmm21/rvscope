@@ -23,7 +23,7 @@ pub use format::{BitField, Format};
 pub use instruction::{DecodeError, EncodeError, Instruction, fence_set};
 pub use isa::{Base, Isa, UnknownIsa};
 pub use layout::EncodedField;
-pub use pseudo::{PSEUDO_INSTRUCTIONS, PseudoSpec};
+pub use pseudo::{PSEUDO_INSTRUCTIONS, PseudoSpec, find_pseudo};
 pub use register::{REGISTERS, Reg, RegisterInfo, RegisterStyle, Saver};
 pub use table::{
     Encoding, Extension, Group, INSTRUCTIONS, InstructionSpec, Mnemonic, Operands, find,

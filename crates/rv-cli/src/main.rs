@@ -201,7 +201,10 @@ fn print_isa() {
         }
     }
     println!("Pseudoinstrucciones");
-    for pseudo in &PSEUDO_INSTRUCTIONS {
+    for pseudo in PSEUDO_INSTRUCTIONS
+        .iter()
+        .filter(|pseudo| pseudo.available_in(Base::Rv32))
+    {
         println!("  {:<24} {}", pseudo.syntax, pseudo.summary);
     }
 }

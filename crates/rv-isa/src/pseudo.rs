@@ -5,6 +5,8 @@
 
 use serde::Serialize;
 
+use crate::isa::Base;
+
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct PseudoSpec {
     pub name: &'static str,
@@ -14,6 +16,14 @@ pub struct PseudoSpec {
     pub summary: &'static str,
     /// Uso concreto que el ensamblador debe aceptar (con una etiqueta `label` definida).
     pub example: &'static str,
+    /// Base más pequeña que la tiene, como en las instrucciones reales.
+    pub base: Base,
+}
+
+impl PseudoSpec {
+    pub fn available_in(&self, base: Base) -> bool {
+        self.base <= base
+    }
 }
 
 const fn pseudo(
@@ -29,11 +39,26 @@ const fn pseudo(
         expansion,
         summary,
         example,
+        base: Base::Rv32,
     }
 }
 
+const fn rv64(spec: PseudoSpec) -> PseudoSpec {
+    PseudoSpec {
+        base: Base::Rv64,
+        ..spec
+    }
+}
+
+/// Pseudoinstrucción de ese nombre que existe en `base`.
+pub fn find_pseudo(name: &str, base: Base) -> Option<&'static PseudoSpec> {
+    PSEUDO_INSTRUCTIONS
+        .iter()
+        .find(|pseudo| pseudo.name == name && pseudo.available_in(base))
+}
+
 #[rustfmt::skip]
-pub static PSEUDO_INSTRUCTIONS: [PseudoSpec; 36] = [
+pub static PSEUDO_INSTRUCTIONS: [PseudoSpec; 41] = [
     pseudo("nop", "nop", "addi x0, x0, 0", "No hace nada", "nop"),
     pseudo("li", "li rd, imm", "addi rd, x0, imm  ·  o bien  ·  lui rd, %hi(imm); addi rd, rd, %lo(imm)",
         "Carga una constante de 32 bits", "li a0, 100000"),
@@ -83,4 +108,14 @@ pub static PSEUDO_INSTRUCTIONS: [PseudoSpec; 36] = [
         "Guarda media palabra en una etiqueta usando rt de apoyo", "sh a0, label, t0"),
     pseudo("sw", "sw rs, symbol, rt", "auipc rt, %pcrel_hi(symbol); sw rs, %pcrel_lo(symbol)(rt)",
         "Guarda una palabra en una etiqueta usando rt de apoyo", "sw a0, label, t0"),
+    rv64(pseudo("sext.w", "sext.w rd, rs", "addiw rd, rs, 0",
+        "Extiende el signo de los 32 bits bajos de rs", "sext.w a0, a1")),
+    rv64(pseudo("negw", "negw rd, rs", "subw rd, x0, rs",
+        "Cambia el signo de los 32 bits bajos de rs", "negw a0, a1")),
+    rv64(pseudo("lwu", "lwu rd, symbol", "auipc rd, %pcrel_hi(symbol); lwu rd, %pcrel_lo(symbol)(rd)",
+        "Carga una palabra sin signo de una etiqueta", "lwu a0, label")),
+    rv64(pseudo("ld", "ld rd, symbol", "auipc rd, %pcrel_hi(symbol); ld rd, %pcrel_lo(symbol)(rd)",
+        "Carga una doble palabra de una etiqueta", "ld a0, label")),
+    rv64(pseudo("sd", "sd rs, symbol, rt", "auipc rt, %pcrel_hi(symbol); sd rs, %pcrel_lo(symbol)(rt)",
+        "Guarda una doble palabra en una etiqueta usando rt de apoyo", "sd a0, label, t0")),
 ];

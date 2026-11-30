@@ -19,7 +19,7 @@ pub struct CheatSheet {
     /// Extensión C, en el orden de su tabla. Siempre está, aunque la ISA elegida no la tenga: la
     /// chuleta es la de todo lo que rvscope admite.
     pub compressed: Vec<CheatCompressed>,
-    pub pseudo_instructions: &'static [PseudoSpec],
+    pub pseudo_instructions: Vec<&'static PseudoSpec>,
     pub directives: &'static [DirectiveSpec],
     pub syscalls: &'static [SyscallInfo],
     pub registers: &'static [RegisterInfo],
@@ -87,7 +87,10 @@ pub fn cheat_sheet() -> CheatSheet {
             .filter(|spec| spec.available_in(Base::Rv32))
             .map(cheat_compressed)
             .collect(),
-        pseudo_instructions: &PSEUDO_INSTRUCTIONS,
+        pseudo_instructions: PSEUDO_INSTRUCTIONS
+            .iter()
+            .filter(|pseudo| pseudo.available_in(Base::Rv32))
+            .collect(),
         directives: &DIRECTIVES,
         syscalls: SYSCALLS,
         registers: &REGISTERS,
@@ -200,7 +203,13 @@ mod tests {
     #[test]
     fn tables_are_complete() {
         let sheet = cheat_sheet();
-        assert_eq!(sheet.pseudo_instructions.len(), PSEUDO_INSTRUCTIONS.len());
+        assert_eq!(
+            sheet.pseudo_instructions.len(),
+            PSEUDO_INSTRUCTIONS
+                .iter()
+                .filter(|pseudo| pseudo.base == Base::Rv32)
+                .count()
+        );
         assert_eq!(sheet.directives.len(), DIRECTIVES.len());
         assert_eq!(sheet.syscalls.len(), SYSCALLS.len());
         assert_eq!(sheet.registers.len(), 32);
