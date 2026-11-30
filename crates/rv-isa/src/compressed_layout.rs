@@ -5,7 +5,8 @@
 
 use serde::Serialize;
 
-use crate::compressed::{CFormat, CMnemonic, COperands, CRegField, CompressedSpec, RegRule};
+use crate::compressed::{CForm, CFormat, CMnemonic, COperands, CRegField, CompressedSpec, RegRule};
+use crate::isa::Base;
 use crate::table::Mnemonic;
 
 /// Campo de bits de una comprimida, de `high` a `low` ambos incluidos. Como
@@ -76,9 +77,16 @@ enum ImmOwner {
 impl CompressedSpec {
     /// Campos de los 16 bits, del 15 al 0 y sin huecos, con los nombres de la especificación:
     /// `funct3`, `rd'`, `nzimm[5]`, `offset[11|4|9:8|10|6|7|3:1|5]`… Un registro que va fijo
-    /// (el `sp` de `c.addi16sp`) sale como campo fijo con su número.
+    /// (el `sp` de `c.addi16sp`) sale como campo fijo con su número. Es la ficha de su
+    /// [`home_base`](CompressedSpec::home_base).
     pub fn fields(&self) -> Vec<CompressedField> {
-        let (mask, word) = self.fixed_bits();
+        self.fields_in(self.home_base())
+    }
+
+    /// Campos en `base`: en RV64 el bit 12 de los desplazamientos es `shamt[5]`, no un cero.
+    pub fn fields_in(&self, base: Base) -> Vec<CompressedField> {
+        let form = self.form(base);
+        let (mask, word) = fixed_bits(form);
         let fixed = |high: u8, low: u8| -> Option<u32> {
             let bits = range_mask(high, low);
             (mask & bits == bits).then(|| u32::from((word & bits) >> low))
@@ -116,19 +124,10 @@ impl CompressedSpec {
                     };
                     fields.push(field);
                 }
-                Slot::Imm(high, low) => self.immediate_fields(high, low, &mut fields),
+                Slot::Imm(high, low) => self.immediate_fields(form, high, low, &mut fields),
             }
         }
         fields
-    }
-
-    // Bits fijos juntos en una máscara y su valor, para leer cualquier tramo sin importar cómo
-    // se partieran en la tabla.
-    fn fixed_bits(&self) -> (u16, u16) {
-        self.fixed.iter().fold((0, 0), |(mask, word), bits| {
-            let range = range_mask(bits.high, bits.low);
-            (mask | range, word | ((bits.value << bits.low) & range))
-        })
     }
 
     // Nombre del campo de registro: `rd`, `rs1'`… o `rd/rs1` si la instrucción lee y escribe el
@@ -145,9 +144,9 @@ impl CompressedSpec {
     // Parte el tramo `high..=low` del formato en campos: los trozos seguidos del inmediato van
     // juntos con la notación de la especificación (`uimm[5:3]`, `offset[8|4:3]`) y lo que esté
     // fijo dentro del tramo va aparte.
-    fn immediate_fields(&self, high: u8, low: u8, fields: &mut Vec<CompressedField>) {
+    fn immediate_fields(&self, form: CForm, high: u8, low: u8, fields: &mut Vec<CompressedField>) {
         let owner = |bit: u8| -> Option<ImmOwner> {
-            let piece = self.immediate.is_some_and(|immediate| {
+            let piece = form.immediate.is_some_and(|immediate| {
                 immediate
                     .pieces
                     .iter()
@@ -156,7 +155,7 @@ impl CompressedSpec {
             if piece {
                 return Some(ImmOwner::Piece);
             }
-            self.fixed
+            form.fixed
                 .iter()
                 .position(|bits| (bits.low..=bits.high).contains(&bit))
                 .map(ImmOwner::Fixed)
@@ -170,13 +169,13 @@ impl CompressedSpec {
             }
             let field = match run_owner {
                 Some(ImmOwner::Piece) => CompressedField {
-                    name: self.piece_name(bit, run_low),
+                    name: self.piece_name(form, bit, run_low),
                     high: bit,
                     low: run_low,
                     value: None,
                 },
                 Some(ImmOwner::Fixed(index)) => {
-                    let value = self.fixed.get(index).map(|bits| {
+                    let value = form.fixed.get(index).map(|bits| {
                         u32::from(bits.value >> (run_low - bits.low))
                             & ((1 << (bit - run_low + 1)) - 1)
                     });
@@ -206,8 +205,8 @@ impl CompressedSpec {
 
     // Nombre de los trozos del inmediato que caen en `high..=low`, del bit alto de la palabra al
     // bajo, como en la especificación.
-    fn piece_name(&self, high: u8, low: u8) -> String {
-        let mut pieces: Vec<_> = self
+    fn piece_name(&self, form: CForm, high: u8, low: u8) -> String {
+        let mut pieces: Vec<_> = form
             .immediate
             .map(|immediate| immediate.pieces.to_vec())
             .unwrap_or_default()
@@ -251,8 +250,14 @@ impl CompressedSpec {
     }
 
     /// Lo que el ensamblador exige a los operandos, en frases cortas: registros de x8 a x15,
-    /// registros prohibidos y el rango del inmediato.
+    /// registros prohibidos y el rango del inmediato, en su
+    /// [`home_base`](CompressedSpec::home_base).
     pub fn constraints(&self) -> Vec<String> {
+        self.constraints_in(self.home_base())
+    }
+
+    /// Restricciones en `base`: en RV64 los desplazamientos llegan hasta 63.
+    pub fn constraints_in(&self, base: Base) -> Vec<String> {
         let mut constraints = Vec::new();
         let mut seen = Vec::new();
         for (slot, name) in [(self.rd, "rd"), (self.rs1, "rs1"), (self.rs2, "rs2")] {
@@ -276,7 +281,7 @@ impl CompressedSpec {
                 RegRule::NotZeroNorSp => constraints.push(format!("{name} ≠ x0, sp")),
             }
         }
-        if let Some(immediate) = self.immediate {
+        if let Some(immediate) = self.form(base).immediate {
             let (mut min, mut max) = immediate.range();
             let mut scale = immediate.scale();
             // `c.lui` se escribe con los 6 bits altos, no con el valor ya desplazado.
@@ -300,10 +305,20 @@ impl CompressedSpec {
         constraints
     }
 
-    /// Uso concreto que el ensamblador acepta con C activada (los saltos van a `label`).
+    /// Uso concreto que el ensamblador acepta con C activada en su
+    /// [`home_base`](CompressedSpec::home_base) (los saltos van a `label`).
     pub fn example(&self) -> &'static str {
         example(self.mnemonic)
     }
+}
+
+// Bits fijos juntos en una máscara y su valor, para leer cualquier tramo sin importar cómo se
+// partieran en la tabla.
+fn fixed_bits(form: CForm) -> (u16, u16) {
+    form.fixed.iter().fold((0, 0), |(mask, word), bits| {
+        let range = range_mask(bits.high, bits.low);
+        (mask | range, word | ((bits.value << bits.low) & range))
+    })
 }
 
 fn range_mask(high: u8, low: u8) -> u16 {
@@ -341,6 +356,13 @@ fn example(mnemonic: CMnemonic) -> &'static str {
         C::CJalr => "c.jalr t0",
         C::CAdd => "c.add a0, a1",
         C::CSwsp => "c.swsp ra, 12(sp)",
+        C::CLd => "c.ld a0, 8(a1)",
+        C::CSd => "c.sd a0, 16(s1)",
+        C::CAddiw => "c.addiw a0, 1",
+        C::CSubw => "c.subw a0, a1",
+        C::CAddw => "c.addw a0, a1",
+        C::CLdsp => "c.ldsp ra, 24(sp)",
+        C::CSdsp => "c.sdsp ra, 24(sp)",
     }
 }
 
@@ -349,11 +371,21 @@ mod tests {
     use super::*;
     use crate::COMPRESSED_INSTRUCTIONS;
 
+    // Cada comprimida en cada base en la que existe.
+    fn forms() -> impl Iterator<Item = (&'static CompressedSpec, Base)> {
+        COMPRESSED_INSTRUCTIONS.iter().flat_map(|spec| {
+            [Base::Rv32, Base::Rv64]
+                .into_iter()
+                .filter(|base| spec.available_in(*base))
+                .map(move |base| (spec, base))
+        })
+    }
+
     #[test]
     fn fields_cover_16_bits_without_gaps() {
-        for spec in &COMPRESSED_INSTRUCTIONS {
+        for (spec, base) in forms() {
             let mut expected_high = 15u8;
-            for field in spec.fields() {
+            for field in spec.fields_in(base) {
                 assert_eq!(field.high, expected_high, "{} {}", spec.name, field.name);
                 assert!(field.low <= field.high);
                 assert_ne!(field.name, "?", "{}: bits sin dueño", spec.name);
@@ -370,18 +402,18 @@ mod tests {
     // los campos libres son exactamente los registros y el inmediato.
     #[test]
     fn fixed_fields_are_exactly_the_fixed_bits() {
-        for spec in &COMPRESSED_INSTRUCTIONS {
-            let (mask, word) = spec.fixed_bits();
+        for (spec, base) in forms() {
+            let (mask, word) = fixed_bits(spec.form(base));
             let mut field_mask = 0u16;
             let mut field_word = 0u16;
-            for field in spec.fields() {
+            for field in spec.fields_in(base) {
                 if let Some(value) = field.value {
                     field_mask |= range_mask(field.high, field.low);
                     field_word |= (value as u16) << field.low;
                 }
             }
-            assert_eq!(field_mask, mask, "{}", spec.name);
-            assert_eq!(field_word, word, "{}", spec.name);
+            assert_eq!(field_mask, mask, "{} {base:?}", spec.name);
+            assert_eq!(field_word, word, "{} {base:?}", spec.name);
         }
     }
 
@@ -434,6 +466,46 @@ mod tests {
     }
 
     #[test]
+    fn rv64_names_follow_the_specification() {
+        let names = |mnemonic: CMnemonic| -> Vec<String> {
+            mnemonic
+                .spec()
+                .fields()
+                .into_iter()
+                .map(|field| field.name)
+                .collect()
+        };
+        assert_eq!(
+            names(CMnemonic::CLd),
+            ["funct3", "uimm[5:3]", "rs1'", "uimm[7:6]", "rd'", "op"]
+        );
+        assert_eq!(
+            names(CMnemonic::CLdsp),
+            ["funct3", "uimm[5]", "rd", "uimm[4:3|8:6]", "op"]
+        );
+        assert_eq!(
+            names(CMnemonic::CSdsp),
+            ["funct3", "uimm[5:3|8:6]", "rs2", "op"]
+        );
+        assert_eq!(
+            names(CMnemonic::CAddiw),
+            ["funct3", "imm[5]", "rd/rs1", "imm[4:0]", "op"]
+        );
+        let subw = CMnemonic::CSubw.spec().fields();
+        assert_eq!(subw[0].value, Some(0b100111));
+        assert_eq!(subw[2].value, Some(0b00));
+        // El bit 12 de c.slli: un cero obligatorio en RV32, shamt[5] en RV64.
+        let slli = CMnemonic::CSlli.spec();
+        let bit12 = |base| {
+            slli.fields_in(base)
+                .get(1)
+                .map(|f| (f.name.clone(), f.value))
+        };
+        assert_eq!(bit12(Base::Rv32), Some(("nzuimm[5]".to_owned(), Some(0))));
+        assert_eq!(bit12(Base::Rv64), Some(("nzuimm[5]".to_owned(), None)));
+    }
+
+    #[test]
     fn constraints_say_what_the_assembler_checks() {
         assert_eq!(
             CMnemonic::CAddi.spec().constraints(),
@@ -467,6 +539,30 @@ mod tests {
             ["offset: de -2048 a 2046, múltiplo de 2"]
         );
         assert!(CMnemonic::CEbreak.spec().constraints().is_empty());
+        assert_eq!(
+            CMnemonic::CSrli.spec().constraints_in(Base::Rv64),
+            ["rd'/rs1': solo x8–x15 (s0, s1, a0–a5)", "nzuimm: de 1 a 63"]
+        );
+        assert_eq!(
+            CMnemonic::CSlli.spec().constraints_in(Base::Rv64),
+            ["rd/rs1 ≠ x0", "nzuimm: de 1 a 63"]
+        );
+        assert_eq!(
+            CMnemonic::CLd.spec().constraints(),
+            [
+                "rd': solo x8–x15 (s0, s1, a0–a5)",
+                "rs1': solo x8–x15 (s0, s1, a0–a5)",
+                "uimm: de 0 a 248, múltiplo de 8"
+            ]
+        );
+        assert_eq!(
+            CMnemonic::CLdsp.spec().constraints(),
+            ["rd ≠ x0", "uimm: de 0 a 504, múltiplo de 8"]
+        );
+        assert_eq!(
+            CMnemonic::CAddiw.spec().constraints(),
+            ["rd/rs1 ≠ x0", "imm: de -32 a 31"]
+        );
     }
 
     #[test]
