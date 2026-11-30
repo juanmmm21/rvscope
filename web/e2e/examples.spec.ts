@@ -35,7 +35,7 @@ async function edit(page: Page): Promise<void> {
   await page.keyboard.type('\n# cambio mío');
 }
 
-test('la lista enseña los seis ejemplos y marca el que está en el editor', async ({ page }) => {
+test('la lista enseña los siete ejemplos y marca el que está en el editor', async ({ page }) => {
   await open(page);
   await page.locator('#examples-open').click();
   const dialog = page.locator('#examples');
@@ -48,6 +48,7 @@ test('la lista enseña los seis ejemplos y marca el que está en el editor', asy
     'Riesgos de datos',
     'Caché',
     'Periféricos',
+    'Comprimidas',
   ]);
   const factorial = pick(page, 'factorial');
   await expect(factorial).toHaveAttribute('aria-current', 'true');
@@ -133,6 +134,33 @@ test('el ejemplo de riesgos sale mal sin detección de riesgos', async ({ page }
   await page.locator('#run').click();
   await expect(page.locator('#run-status')).toContainText('terminado con código 0');
   await expect(page.locator('#console-output')).toHaveText('-1');
+});
+
+test('el ejemplo de comprimidas cambia la ISA a RV32IMC y se ejecuta en todos los modelos', async ({
+  page,
+}) => {
+  await open(page);
+  await expect(page.locator('#isa')).toHaveValue('rv32im');
+  await page.locator('#examples-open').click();
+  await pick(page, 'comprimidas').click();
+  await expect(page.locator('#isa')).toHaveValue('rv32imc');
+  await expect(page.locator('#assembly-status')).toContainText('ensamblado');
+  // Una comprimida en el listado con 4 cifras y su expansión, a 2 bytes de la anterior.
+  await expect(page.locator('.listing-row', { hasText: '45a1' })).toContainText('0x00000008');
+  for (const model of ['un-ciclo', '5-etapas-forwarding', '2-vias']) {
+    await page.locator('#model').selectOption(model);
+    await page.locator('#run').click();
+    await expect(page.locator('#run-status')).toContainText('terminado con código 0');
+    await expect(page.locator('#console-output')).toHaveText('41\n82');
+  }
+
+  // Se recuerda, y un ejemplo sin ISA propia la deja como está.
+  await page.reload();
+  await expect(page.locator('#isa')).toHaveValue('rv32imc');
+  await page.locator('#examples-open').click();
+  await pick(page, 'bucles').click();
+  await expect(page.locator('#isa')).toHaveValue('rv32imc');
+  await expect(page.locator('#assembly-status')).toContainText('ensamblado');
 });
 
 for (const scheme of ['dark', 'light'] as const) {
