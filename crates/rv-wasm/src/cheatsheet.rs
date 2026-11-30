@@ -2,11 +2,12 @@
 //! simulador (`rv-isa`, `rv-asm` y las ecalls de `rv-core`), así que la chuleta no puede anunciar
 //! nada que rvscope no admita ni olvidarse de algo que sí admite.
 
-use rv_asm::{DIRECTIVES, DirectiveSpec, assemble};
+use rv_asm::{DIRECTIVES, DirectiveSpec, Layout, assemble, assemble_with_isa};
 use rv_core::{SYSCALLS, SyscallInfo};
 use rv_isa::{
-    EncodedField, Extension, Format, Group, INSTRUCTIONS, InstructionSpec, PSEUDO_INSTRUCTIONS,
-    PseudoSpec, REGISTERS, RegisterInfo,
+    CFormat, COMPRESSED_INSTRUCTIONS, CompressedField, CompressedSpec, EncodedField, Extension,
+    Format, Group, INSTRUCTIONS, InstructionSpec, Isa, PSEUDO_INSTRUCTIONS, PseudoSpec, REGISTERS,
+    RegisterInfo,
 };
 use serde::Serialize;
 
@@ -14,6 +15,9 @@ use serde::Serialize;
 pub struct CheatSheet {
     /// En el orden de [`Group::ALL`] y, dentro de cada grupo, en el de la tabla.
     pub groups: Vec<CheatGroup>,
+    /// Extensión C, en el orden de su tabla. Siempre está, aunque la ISA elegida no la tenga: la
+    /// chuleta es la de todo lo que rvscope admite.
+    pub compressed: Vec<CheatCompressed>,
     pub pseudo_instructions: &'static [PseudoSpec],
     pub directives: &'static [DirectiveSpec],
     pub syscalls: &'static [SyscallInfo],
@@ -42,6 +46,24 @@ pub struct CheatInstruction {
     pub example_word: Option<u32>,
 }
 
+/// Una comprimida en la chuleta: como [`CheatInstruction`], pero en vez de la operación lleva
+/// la instrucción de 32 bits a la que equivale y lo que el ensamblador exige a sus operandos.
+#[derive(Clone, Debug, Serialize)]
+pub struct CheatCompressed {
+    pub name: &'static str,
+    pub syntax: String,
+    pub summary: &'static str,
+    /// Instrucción equivalente con los nombres de los operandos: `addi rd, rd, nzimm`.
+    pub expansion: String,
+    pub format: CFormat,
+    pub constraints: Vec<String>,
+    /// Del bit 15 al 0, sin huecos.
+    pub fields: Vec<CompressedField>,
+    pub example: &'static str,
+    /// Media palabra en que se ensambla `example` con C activada.
+    pub example_word: Option<u32>,
+}
+
 pub fn cheat_sheet() -> CheatSheet {
     let groups = Group::ALL
         .iter()
@@ -57,6 +79,10 @@ pub fn cheat_sheet() -> CheatSheet {
         .collect();
     CheatSheet {
         groups,
+        compressed: COMPRESSED_INSTRUCTIONS
+            .iter()
+            .map(cheat_compressed)
+            .collect(),
         pseudo_instructions: &PSEUDO_INSTRUCTIONS,
         directives: &DIRECTIVES,
         syscalls: SYSCALLS,
@@ -88,6 +114,30 @@ fn example_word(spec: &InstructionSpec) -> Option<u32> {
         .first()
         .filter(|entry| entry.instruction.mnemonic == spec.mnemonic)
         .map(|entry| entry.word)
+}
+
+fn cheat_compressed(spec: &'static CompressedSpec) -> CheatCompressed {
+    CheatCompressed {
+        name: spec.name,
+        syntax: spec.syntax(),
+        summary: spec.summary,
+        expansion: spec.expansion_syntax(),
+        format: spec.format,
+        constraints: spec.constraints(),
+        fields: spec.fields(),
+        example: spec.example(),
+        example_word: compressed_example_word(spec),
+    }
+}
+
+fn compressed_example_word(spec: &CompressedSpec) -> Option<u32> {
+    let source = format!("{}\nlabel: c.nop\n", spec.example());
+    let program = assemble_with_isa(&source, Layout::default(), Isa::RV32IMC).ok()?;
+    let entry = program.listing.first()?;
+    entry
+        .compressed
+        .filter(|compressed| compressed.mnemonic == spec.mnemonic)
+        .map(|_| entry.word)
 }
 
 #[cfg(test)]
@@ -174,5 +224,46 @@ mod tests {
         assert_eq!(addi.example_word, Some(0xff01_0113));
         let names: Vec<&str> = addi.fields.iter().map(|field| field.name).collect();
         assert_eq!(names, ["imm[11:0]", "rs1", "funct3", "rd", "opcode"]);
+    }
+
+    #[test]
+    fn every_compressed_instruction_has_its_card() {
+        let sheet = cheat_sheet();
+        assert_eq!(sheet.compressed.len(), COMPRESSED_INSTRUCTIONS.len());
+        for instruction in &sheet.compressed {
+            assert!(
+                instruction.example.starts_with(instruction.name),
+                "{}",
+                instruction.name
+            );
+            let Some(word) = instruction.example_word else {
+                panic!("{}: el ejemplo no ensambla", instruction.name);
+            };
+            assert!(word <= 0xffff, "{}", instruction.name);
+            // Los campos fijos de la ficha valen lo mismo en la palabra del ejemplo.
+            for field in &instruction.fields {
+                if let Some(value) = field.value {
+                    let bits = (word >> field.low) & ((1 << field.width()) - 1);
+                    assert_eq!(bits, value, "{} {}", instruction.name, field.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn c_addi_card_shows_the_expansion_and_its_bits() {
+        let sheet = cheat_sheet();
+        let Some(addi) = sheet
+            .compressed
+            .iter()
+            .find(|instruction| instruction.name == "c.addi")
+        else {
+            panic!("falta c.addi");
+        };
+        assert_eq!(addi.syntax, "c.addi rd, nzimm");
+        assert_eq!(addi.expansion, "addi rd, rd, nzimm");
+        assert_eq!(addi.example, "c.addi a0, -1");
+        // funct3 = 000, imm[5] = 1, rd = x10, imm[4:0] = 11111, op = 01.
+        assert_eq!(addi.example_word, Some(0x157d));
     }
 }
