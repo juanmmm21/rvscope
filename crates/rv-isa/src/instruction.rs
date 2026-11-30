@@ -27,6 +27,8 @@ pub enum DecodeError {
     Compressed(u16),
     #[error("instrucción ilegal o no admitida: 0x{0:08x}")]
     Illegal(u32),
+    #[error("instrucción comprimida ilegal, reservada o no admitida: 0x{0:04x}")]
+    IllegalCompressed(u16),
 }
 
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
@@ -42,6 +44,26 @@ pub enum EncodeError {
     OddOffset { mnemonic: &'static str, value: i32 },
     #[error("{mnemonic}: el inmediato 0x{value:08x} tiene bits en los 12 de abajo")]
     UpperImmediateLowBits { mnemonic: &'static str, value: i32 },
+    #[error("{mnemonic}: el inmediato {value} tiene que ser múltiplo de {multiple}")]
+    NotMultiple {
+        mnemonic: &'static str,
+        value: i64,
+        multiple: i64,
+    },
+    #[error("{mnemonic}: el inmediato no puede ser cero")]
+    ZeroImmediate { mnemonic: &'static str },
+    #[error("{mnemonic}: solo admite los registros de x8 a x15 (s0, s1, a0–a5), no {register}")]
+    RegisterNotCompressible {
+        mnemonic: &'static str,
+        register: &'static str,
+    },
+    #[error("{mnemonic}: no admite {register} en ese operando")]
+    RegisterNotAllowed {
+        mnemonic: &'static str,
+        register: &'static str,
+    },
+    #[error("{mnemonic}: el destino y el primer operando tienen que ser el mismo registro")]
+    TiedRegisters { mnemonic: &'static str },
 }
 
 /// Valor de los bits `high..=low` de `word`, ya desplazado a la posición 0.
