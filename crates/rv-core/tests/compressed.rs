@@ -43,6 +43,10 @@ fn examples_run_the_same_with_c_on() {
     assert!(files.len() >= 6, "{files:?}");
     for file in files {
         let source = fs::read_to_string(&file).unwrap();
+        // El de comprimidas solo existe con C: lo prueba `examples.rs` en todos los modelos.
+        if assemble_with_isa(&source, Layout::default(), Isa::RV32IM).is_err() {
+            continue;
+        }
         let plain = program(&source, Isa::RV32IM);
         let with_c = program(&source, Isa::RV32IMC);
         assert_eq!(

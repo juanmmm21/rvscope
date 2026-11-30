@@ -8,11 +8,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
-use rv_asm::{Program, assemble};
+use rv_asm::{Layout, Program, assemble, assemble_with_isa};
 use rv_core::{
     ArchState, CacheConfig, CacheSystem, DISPLAY_ADDRESS, DISPLAY_WIDTH, Machine, Model, Processor,
     RunOutcome, Trap, devices_state,
 };
+use rv_isa::Isa;
 
 /// Tope generoso: el ejemplo más largo (la caché) no llega a 20 000 ciclos con burbujas.
 const MAX_CYCLES: u64 = 200_000;
@@ -20,6 +21,8 @@ const MAX_CYCLES: u64 = 200_000;
 /// Cómo se le da la entrada a cada ejemplo y qué tiene que imprimir.
 struct Expectation {
     file: &'static str,
+    /// La que elige la web al cargarlo (`isa` en `web/src/examples/catalog.ts`).
+    isa: Isa,
     input: &'static [&'static str],
     output: &'static str,
 }
@@ -28,28 +31,39 @@ struct Expectation {
 const EXPECTATIONS: &[Expectation] = &[
     Expectation {
         file: "bucles.s",
+        isa: Isa::RV32IM,
         input: &[],
         output: "41\n5 4 3 2 1 ",
     },
     Expectation {
         file: "factorial.s",
+        isa: Isa::RV32IM,
         input: &[],
         output: "",
     },
     Expectation {
         file: "consola.s",
+        isa: Isa::RV32IM,
         input: &["10\n"],
         output: "n = 1 + 2 + ... + n = 55",
     },
     Expectation {
         file: "riesgos.s",
+        isa: Isa::RV32IM,
         input: &[],
         output: "22",
     },
     Expectation {
         file: "cache.s",
+        isa: Isa::RV32IM,
         input: &[],
         output: "32640",
+    },
+    Expectation {
+        file: "comprimidas.s",
+        isa: Isa::RV32IMC,
+        input: &[],
+        output: "41\n82",
     },
 ];
 
@@ -90,8 +104,12 @@ fn run_to_halt(machine: &mut Machine, input: &[&str], caches: &mut CacheSystem) 
     panic!("{} no ha terminado en {MAX_CYCLES} ciclos", machine.name());
 }
 
-fn final_state(model: Model, source: &str, input: &[&str]) -> (Trap, ArchState) {
-    let mut machine = model.boot(&program(source)).unwrap();
+fn program_with(source: &str, isa: Isa) -> Program {
+    assemble_with_isa(source, Layout::default(), isa).unwrap_or_else(|errors| panic!("{errors:?}"))
+}
+
+fn final_state(model: Model, source: &str, isa: Isa, input: &[&str]) -> (Trap, ArchState) {
+    let mut machine = model.boot(&program_with(source, isa)).unwrap();
     let trap = run_to_halt(&mut machine, input, &mut CacheSystem::default());
     (trap, machine.state().clone())
 }
@@ -116,8 +134,12 @@ fn every_example_has_a_test() {
 fn every_example_exits_the_same_in_every_equivalent_model() {
     for expectation in EXPECTATIONS {
         let source = source(expectation.file);
-        let (reference_trap, reference) =
-            final_state(Model::SingleCycle, &source, expectation.input);
+        let (reference_trap, reference) = final_state(
+            Model::SingleCycle,
+            &source,
+            expectation.isa,
+            expectation.input,
+        );
         assert_eq!(
             reference_trap,
             Trap::Exited { code: 0 },
@@ -131,7 +153,7 @@ fn every_example_exits_the_same_in_every_equivalent_model() {
             expectation.file
         );
         for model in equivalent_models() {
-            let (trap, state) = final_state(model, &source, expectation.input);
+            let (trap, state) = final_state(model, &source, expectation.isa, expectation.input);
             assert_eq!(
                 trap,
                 reference_trap,
@@ -149,9 +171,35 @@ fn every_example_exits_the_same_in_every_equivalent_model() {
     }
 }
 
+// Sin C no ensambla: la web tiene que cambiar la ISA al cargarlo, y el ejemplo de verdad usa
+// instrucciones de 2 bytes (y alguna de 32 bits en una dirección que no es múltiplo de 4).
+#[test]
+fn compressed_example_needs_extension_c() {
+    let source = source("comprimidas.s");
+    assert!(assemble(&source).is_err());
+    let program = program_with(&source, Isa::RV32IMC);
+    let compressed = program
+        .listing
+        .iter()
+        .filter(|entry| entry.compressed.is_some())
+        .count();
+    assert!(compressed >= 20, "{compressed}");
+    assert!(
+        program
+            .listing
+            .iter()
+            .any(|entry| entry.compressed.is_none() && entry.address % 4 == 2)
+    );
+}
+
 #[test]
 fn hazards_example_goes_wrong_without_hazard_detection() {
-    let (trap, state) = final_state(Model::FiveStageNoHazards, &source("riesgos.s"), &[]);
+    let (trap, state) = final_state(
+        Model::FiveStageNoHazards,
+        &source("riesgos.s"),
+        Isa::RV32IM,
+        &[],
+    );
     assert_eq!(trap, Trap::Exited { code: 0 });
     assert_eq!(state.console.output_text(), "-1");
 }
