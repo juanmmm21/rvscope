@@ -32,11 +32,31 @@ expand_rept() {
   '
 }
 
+# rvc.S guarda sus datos en el código, detrás de un `j 1f`, y los modifica con `c.sw`. En
+# rvscope el código no se puede escribir (ADR 0007, punto 10): se sacan a la sección de datos.
+# El `.align 12` y el `.skip 4094` se quedan, que son los que prueban una instrucción de 4
+# bytes partida entre dos páginas. Si upstream cambia la forma, el script falla.
+move_code_data() {
+  awk '
+    match($0, /\.align 3; data: (\.dword [^;]*; )+/) {
+      moved = substr($0, RSTART, RLENGTH)
+      $0 = substr($0, 1, RSTART - 1) substr($0, RSTART + RLENGTH)
+    }
+    { print }
+    END {
+      if (moved == "") { print "rvc.S: no se encuentran los datos del código" > "/dev/stderr"; exit 1 }
+      print ".data"
+      n = split(moved, parts, "; ")
+      for (i = 1; i <= n; i++) if (parts[i] != "") print "  " parts[i]
+    }
+  '
+}
+
 rm -rf "$out"
 mkdir -p "$out"
 cp "$upstream/LICENSE" "$out/LICENSE"
 
-for suite in rv32ui rv32um; do
+for suite in rv32ui rv32um rv32uc; do
   mkdir -p "$out/$suite"
   for source in "$upstream/isa/$suite"/*.S; do
     name="$(basename "$source" .S)"
@@ -48,7 +68,8 @@ for suite in rv32ui rv32um; do
       echo "# scripts/vendor-riscv-tests.sh. Licencia BSD: ver LICENSE en esta carpeta."
       cpp -x assembler-with-cpp -P -nostdinc -undef -D__riscv_xlen=32 \
         -I "$env_dir" -I "$upstream/isa/macros/scalar" -I "$upstream/isa/$suite" \
-        "$source" | sed -e 's/[[:space:]]*$//' -e '/^[[:space:]]*#/d' -e '/^$/d' | expand_rept
+        "$source" | sed -e 's/[[:space:]]*$//' -e '/^[[:space:]]*#/d' -e '/^$/d' | expand_rept |
+        if [[ "$suite" == rv32uc ]]; then move_code_data; else cat; fi
     } > "$out/$suite/$name.s"
   done
 done

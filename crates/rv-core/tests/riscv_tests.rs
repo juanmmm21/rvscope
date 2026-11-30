@@ -1,4 +1,4 @@
-//! Conformidad con los riscv-tests oficiales (rv32ui y rv32um).
+//! Conformidad con los riscv-tests oficiales (rv32ui, rv32um y, con la extensión C, rv32uc).
 //!
 //! Los `.s` de `tests/riscv-tests` son los tests del repositorio oficial ya preprocesados por
 //! `scripts/vendor-riscv-tests.sh`, con un entorno propio que termina con la llamada al
@@ -12,8 +12,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rv_asm::{Layout, Program, assemble_with};
+use rv_asm::{Layout, Program, assemble_with_isa};
 use rv_core::{ArchState, DualIssue, FiveStage, Hazards, Processor, Retired, SingleCycle, Trap};
+use rv_isa::Isa;
 
 /// El entorno oficial sitúa el código en 0x80000000; `auipc.S` depende de que una dirección
 /// 10000 bytes por debajo del código siga siendo válida.
@@ -63,9 +64,9 @@ struct Finished {
 }
 
 /// Ejecuta un test en un modelo y devuelve cómo acaba, o por qué falló.
-fn run(path: &Path, factory: Factory) -> Result<Finished, String> {
+fn run(path: &Path, isa: Isa, factory: Factory) -> Result<Finished, String> {
     let source = fs::read_to_string(path).unwrap();
-    let program = assemble_with(&source, LAYOUT).map_err(|errors| {
+    let program = assemble_with_isa(&source, LAYOUT, isa).map_err(|errors| {
         let shown: Vec<String> = errors.iter().take(3).map(ToString::to_string).collect();
         format!("no ensambla: {}", shown.join(" | "))
     })?;
@@ -90,7 +91,7 @@ fn run(path: &Path, factory: Factory) -> Result<Finished, String> {
     Err(format!("no termina en {MAX_CYCLES} ciclos"))
 }
 
-fn check_suite(suite: &str, expected_tests: usize) {
+fn check_suite(suite: &str, isa: Isa, expected_tests: usize) {
     let files = sources(suite);
     assert_eq!(
         files.len(),
@@ -102,7 +103,7 @@ fn check_suite(suite: &str, expected_tests: usize) {
         let name = path.file_stem().unwrap().to_string_lossy();
         let mut reference: Option<Finished> = None;
         for (model, factory) in MODELS {
-            match run(path, factory) {
+            match run(path, isa, factory) {
                 Ok(finished) => match &reference {
                     None => reference = Some(finished),
                     Some(expected) if expected.retired != finished.retired => {
@@ -125,12 +126,35 @@ fn check_suite(suite: &str, expected_tests: usize) {
 #[test]
 fn rv32ui() {
     // Los 42 oficiales menos fence_i (Zifencei) y ma_data (accesos desalineados).
-    check_suite("rv32ui", 40);
+    check_suite("rv32ui", Isa::RV32IM, 40);
 }
 
 #[test]
 fn rv32um() {
-    check_suite("rv32um", 8);
+    check_suite("rv32um", Isa::RV32IM, 8);
+}
+
+#[test]
+fn rv32uc() {
+    // rvc.S, con sus datos sacados del código a `.data` al vendorizarlo (ADR 0007).
+    check_suite("rv32uc", Isa::RV32IMC, 1);
+    // Que pase no basta: tiene que haber ejecutado comprimidas y la `addi` del caso 2, que
+    // empieza 2 bytes antes del final de una página de 4 KiB.
+    let path = &sources("rv32uc")[0];
+    let finished = run(path, Isa::RV32IMC, MODELS[0].1).unwrap();
+    let compressed = finished
+        .retired
+        .iter()
+        .filter(|retired| retired.compressed.is_some())
+        .count();
+    assert!(compressed >= 30, "solo {compressed} comprimidas");
+    assert!(
+        finished
+            .retired
+            .iter()
+            .any(|retired| retired.compressed.is_none() && retired.pc % 4096 == 4094),
+        "ninguna instrucción de 4 bytes cruza una página"
+    );
 }
 
 #[test]
@@ -148,7 +172,7 @@ fn a_failing_case_is_reported() {
     )
     .unwrap();
     assert_eq!(
-        run(&path, MODELS[0].1).unwrap_err(),
+        run(&path, Isa::RV32IM, MODELS[0].1).unwrap_err(),
         "falla el caso 2".to_owned()
     );
 }
