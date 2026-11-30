@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use rv_isa::{CompressedSpec, Isa, Reg, find_compressed};
+use rv_isa::{CompressedSpec, Isa, Reg, find, find_compressed};
 
 use crate::compress::{C_NOP, expand_compressed};
 use crate::error::{AsmError, LineError, LineResult, Span};
@@ -320,6 +320,16 @@ impl Assembler {
             }
             return Ok(());
         }
+        if let Some(spec) = find(&statement.name).filter(|spec| !spec.available_in(self.isa.base)) {
+            self.reserve_failed(line, &statement);
+            return Err(LineError::new(
+                statement.name_span,
+                format!(
+                    "«{}» es una instrucción de RV64 y la ISA es {}",
+                    spec.name, self.isa
+                ),
+            ));
+        }
         let address = self.current_address();
         let expansion = match expand(&statement, address, &self.context(Pass::Layout)) {
             Ok(expansion) => expansion,
@@ -527,6 +537,7 @@ impl Assembler {
         segments: &mut Segments,
         listing: &mut Vec<ListingEntry>,
     ) -> LineResult<()> {
+        let base = self.isa.base;
         let context = self.context(Pass::Final);
         let mut bytes = Vec::with_capacity(usize::try_from(item.size).unwrap_or(0));
         match item.kind {
@@ -535,7 +546,7 @@ impl Assembler {
                 for (index, emitted) in expansion.emitted.iter().enumerate() {
                     let word = emitted
                         .instruction
-                        .encode()
+                        .encode_for(base)
                         .map_err(|error| LineError::new(emitted.span, error.to_string()))?;
                     bytes.extend_from_slice(&word.to_le_bytes());
                     listing.push(ListingEntry {

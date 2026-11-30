@@ -1,13 +1,33 @@
 //! Tests de integración del ensamblador con programas completos.
 
-use rv_asm::{AsmError, DIRECTIVES, MODIFIERS, Program, assemble};
-use rv_isa::{INSTRUCTIONS, Instruction, Operands, PSEUDO_INSTRUCTIONS, RegisterStyle};
+use rv_asm::{AsmError, DIRECTIVES, Layout, MODIFIERS, Program, assemble, assemble_with_isa};
+use rv_isa::{
+    Base, INSTRUCTIONS, Instruction, InstructionSpec, Isa, Operands, PSEUDO_INSTRUCTIONS,
+    RegisterStyle,
+};
 
 fn ok(source: &str) -> Program {
     match assemble(source) {
         Ok(program) => program,
         Err(errors) => panic!("errores inesperados: {errors:#?}"),
     }
+}
+
+fn ok_in(source: &str, isa: Isa) -> Program {
+    match assemble_with_isa(source, Layout::default(), isa) {
+        Ok(program) => program,
+        Err(errors) => panic!("errores inesperados con {isa}: {errors:#?}"),
+    }
+}
+
+/// Cada instrucción con cada ISA sin C que la tiene: las de RV32 también se prueban en RV64.
+fn every_instruction() -> impl Iterator<Item = (&'static InstructionSpec, Isa)> {
+    [Isa::RV32IM, Isa::RV64IM].into_iter().flat_map(|isa| {
+        INSTRUCTIONS
+            .iter()
+            .filter(move |spec| spec.available_in(isa.base))
+            .map(move |spec| (spec, isa))
+    })
 }
 
 fn errors(source: &str) -> Vec<AsmError> {
@@ -184,19 +204,25 @@ fn every_pseudo_instruction_example_assembles() {
 // palabra lleva los bits fijos que la ficha dice.
 #[test]
 fn every_instruction_example_assembles_to_its_fixed_bits() {
-    for spec in &INSTRUCTIONS {
+    for (spec, isa) in every_instruction() {
         let source = format!("{}\nlabel: nop\n", spec.example());
-        let program = ok(&source);
+        let program = ok_in(&source, isa);
         let first = &program.listing[0];
-        assert_eq!(first.instruction.mnemonic, spec.mnemonic, "{source}");
+        assert_eq!(first.instruction.mnemonic, spec.mnemonic, "{isa} {source}");
         assert_eq!(first.pseudo, None, "{source}");
-        for field in spec.fields() {
+        for field in spec.fields_in(isa.base) {
             if let Some(value) = field.value {
                 let bits = (first.word >> field.low) & ((1u32 << field.width()) - 1);
-                assert_eq!(bits, value, "{} {}", spec.name, field.name);
+                assert_eq!(bits, value, "{isa} {} {}", spec.name, field.name);
             }
         }
     }
+    assert_eq!(
+        every_instruction()
+            .filter(|(_, isa)| isa.base == Base::Rv64)
+            .count(),
+        65
+    );
 }
 
 #[test]
@@ -239,15 +265,20 @@ fn sample_source(spec: &rv_isa::InstructionSpec) -> String {
 
 #[test]
 fn every_real_instruction_round_trips_through_text() {
-    for spec in &INSTRUCTIONS {
-        let program = ok(&sample_source(spec));
+    for (spec, isa) in every_instruction() {
+        let program = ok_in(&sample_source(spec), isa);
         let entry = &program.listing[0];
         assert_eq!(entry.instruction.mnemonic, spec.mnemonic);
         let text = entry
             .instruction
             .disassemble(entry.address, RegisterStyle::Numeric);
-        let again = ok(&text);
-        assert_eq!(words(&again), words(&program), "{} -> {text}", spec.name);
+        let again = ok_in(&text, isa);
+        assert_eq!(
+            words(&again),
+            words(&program),
+            "{isa} {} -> {text}",
+            spec.name
+        );
     }
 }
 
