@@ -1,7 +1,14 @@
-import type { CheatSheet, CheatInstruction, PseudoInfo, RegisterInfo } from '../core';
+import type {
+  CheatCompressed,
+  CheatInstruction,
+  CheatSheet,
+  PseudoInfo,
+  RegisterInfo,
+} from '../core';
 import { paperSheet } from './paper';
 import { renderPaper } from './paperView';
 import {
+  compressedSearchText,
   directiveSearchText,
   expansionLines,
   fieldCells,
@@ -17,6 +24,8 @@ import {
   sheetSections,
   syscallSearchText,
   syscallSignature,
+  wordBits,
+  type FieldSource,
   type SheetSection,
 } from './sheet';
 
@@ -255,6 +264,12 @@ function renderSection(section: SheetSection): Omit<SearchSection, 'link'> {
         text: instructionSearchText(instruction),
       }));
       break;
+    case 'compressed':
+      rows = section.entries.map((instruction) => ({
+        element: compressedEntry(instruction),
+        text: compressedSearchText(instruction),
+      }));
+      break;
     case 'pseudo':
       rows = section.entries.map((pseudo) => ({
         element: pseudoEntry(pseudo),
@@ -296,14 +311,37 @@ function renderSection(section: SheetSection): Omit<SearchSection, 'link'> {
 // La fila de una instrucción se despliega en su ficha: el término es un botón para que se abra
 // con el teclado igual que con el ratón, y la ficha va en un `dd` más de la propia fila.
 function instructionEntry(instruction: CheatInstruction): HTMLElement {
+  return expandableEntry(
+    instruction,
+    instruction.format,
+    [text(instruction.summary), code(instruction.operation, 'cs-operation')],
+    instructionCard(instruction),
+  );
+}
+
+// Una comprimida enseña, en vez de la operación, la instrucción de 32 bits a la que equivale.
+function compressedEntry(instruction: CheatCompressed): HTMLElement {
+  return expandableEntry(
+    instruction,
+    instruction.format,
+    [text(instruction.summary), code(`→ ${instruction.expansion}`, 'cs-operation')],
+    compressedCard(instruction),
+  );
+}
+
+function expandableEntry(
+  instruction: { readonly name: string; readonly syntax: string },
+  format: string,
+  details: readonly Node[],
+  card: HTMLElement,
+): HTMLElement {
   const tag = document.createElement('span');
   tag.className = 'cs-tag';
   const hidden = document.createElement('span');
   hidden.className = 'visually-hidden';
   hidden.textContent = 'formato ';
-  tag.append(hidden, instruction.format);
+  tag.append(hidden, format);
 
-  const card = instructionCard(instruction);
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'cs-open';
@@ -316,10 +354,7 @@ function instructionEntry(instruction: CheatInstruction): HTMLElement {
     button.setAttribute('aria-expanded', String(expand));
   });
 
-  const row = entry(button, null, [
-    text(instruction.summary),
-    code(instruction.operation, 'cs-operation'),
-  ]);
+  const row = entry(button, null, details);
   row.dataset.instruction = instruction.name;
   row.dataset.name = instruction.name;
   row.append(card);
@@ -327,10 +362,41 @@ function instructionEntry(instruction: CheatInstruction): HTMLElement {
 }
 
 function instructionCard(instruction: CheatInstruction): HTMLElement {
-  const card = document.createElement('dd');
-  card.id = `cs-card-${instruction.name.replace('.', '-')}`;
-  card.className = 'cs-card';
-  card.hidden = true;
+  const extension = instruction.extension === 'M' ? 'extensión M' : 'base RV32I';
+  const note = document.createElement('p');
+  note.className = 'cs-note';
+  note.textContent = `Formato ${instruction.format} · ${extension}. Sombreados, los campos fijos que identifican la instrucción; el resto lo pone el programa.`;
+  return card(instruction, [fieldTable(instruction.name, instruction), note]);
+}
+
+function compressedCard(instruction: CheatCompressed): HTMLElement {
+  const parts: HTMLElement[] = [fieldTable(instruction.name, instruction)];
+  if (instruction.constraints.length > 0) {
+    const list = document.createElement('ul');
+    list.className = 'cs-constraints';
+    list.setAttribute('aria-label', 'Restricciones');
+    for (const constraint of instruction.constraints) {
+      const item = document.createElement('li');
+      item.textContent = constraint;
+      list.append(item);
+    }
+    parts.push(list);
+  }
+  const note = document.createElement('p');
+  note.className = 'cs-note';
+  note.textContent = `Formato ${instruction.format} · extensión C, 2 bytes. Hace lo mismo que ${instruction.expansion}. Se ensambla con la ISA RV32IMC; sombreados, los campos fijos.`;
+  parts.push(note);
+  return card(instruction, parts);
+}
+
+function card(
+  instruction: FieldSource & { readonly name: string; readonly example: string },
+  parts: readonly HTMLElement[],
+): HTMLElement {
+  const element = document.createElement('dd');
+  element.id = `cs-card-${instruction.name.replace('.', '-')}`;
+  element.className = 'cs-card';
+  element.hidden = true;
 
   const example = document.createElement('p');
   example.className = 'cs-example';
@@ -339,33 +405,33 @@ function instructionCard(instruction: CheatInstruction): HTMLElement {
   label.textContent = 'Ejemplo';
   example.append(label, ' ', syntaxCode(instruction.name, instruction.example));
   if (instruction.example_word !== null) {
-    example.append(' ', code(`→ ${hexWord(instruction.example_word)}`, 'cs-operation cs-word'));
+    const word = hexWord(instruction.example_word, wordBits(instruction));
+    example.append(' ', code(`→ ${word}`, 'cs-operation cs-word'));
   }
 
-  const extension = instruction.extension === 'M' ? 'extensión M' : 'base RV32I';
-  const note = document.createElement('p');
-  note.className = 'cs-note';
-  note.textContent = `Formato ${instruction.format} · ${extension}. Sombreados, los campos fijos que identifican la instrucción; el resto lo pone el programa.`;
-
-  card.append(example, fieldTable(instruction), note);
-  return card;
+  element.append(example, ...parts);
+  return element;
 }
 
 // Una columna por campo, con el ancho proporcional a sus bits como en los diagramas de clase,
 // y en las filas el tramo de bits y lo que vale cada campo en el ejemplo. Sin desplazamiento
 // horizontal: en un móvil los nombres largos se parten antes que esconder la mitad de la palabra.
-function fieldTable(instruction: CheatInstruction): HTMLElement {
+function fieldTable(name: string, instruction: FieldSource): HTMLElement {
   const cells = fieldCells(instruction);
   const table = document.createElement('table');
   table.className = 'cs-fields';
   const caption = document.createElement('caption');
   caption.className = 'visually-hidden';
-  caption.textContent = `Campos de bits de ${instruction.name}, con su valor en el ejemplo`;
+  caption.textContent = `Campos de bits de ${name}, con su valor en el ejemplo`;
   table.append(caption);
+  // Proporcional a los bits, pero un campo de un bit (`nzuimm[5]` en las comprimidas) cuenta
+  // como dos: con su ancho real el nombre acabaría partido letra a letra.
+  const weights = cells.map((cell) => Math.max(cell.width, 2));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
   const columns = document.createElement('colgroup');
-  for (const cell of cells) {
+  for (const weight of weights) {
     const column = document.createElement('col');
-    column.style.width = `${String((cell.width / 32) * 100)}%`;
+    column.style.width = `${String((weight / total) * 100)}%`;
     columns.append(column);
   }
   table.append(columns);
@@ -387,12 +453,12 @@ function fieldTable(instruction: CheatInstruction): HTMLElement {
   const body = table.createTBody();
   const ranges = body.insertRow();
   ranges.className = 'cs-range';
-  const bits = body.insertRow();
-  bits.className = 'cs-bits';
+  const values = body.insertRow();
+  values.className = 'cs-bits';
   for (const cell of cells) {
     const range = ranges.insertCell();
     range.textContent = cell.range;
-    const value = bits.insertCell();
+    const value = values.insertCell();
     value.textContent = cell.bits ?? '·'.repeat(cell.width);
     if (cell.fixed) {
       range.className = 'cs-fixed';
@@ -492,12 +558,12 @@ function syntaxCode(name: string, syntax: string): HTMLElement {
 }
 
 // Los nombres de los inmediatos partidos (`imm[12|10:5]`) no caben en una columna estrecha: se
-// deja partirlos tras «|» en vez de en cualquier letra.
+// deja partirlos tras «|» y antes de «[» en vez de en cualquier letra.
 function breakableName(name: string): Node[] {
   return name
-    .split('|')
+    .split(/(?=\[)|(?<=\|)/u)
     .flatMap((part, index) =>
-      index === 0 ? [text(part)] : [text('|'), document.createElement('wbr'), text(part)],
+      index === 0 ? [text(part)] : [document.createElement('wbr'), text(part)],
     );
 }
 

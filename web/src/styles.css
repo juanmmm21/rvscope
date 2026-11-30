@@ -1781,6 +1781,13 @@ button.switch {
   letter-spacing: 0.04em;
 }
 
+.cs-constraints {
+  margin: 0.4rem 0 0;
+  padding-left: 1.1rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+
 .cs-note {
   margin: 0.4rem 0 0;
   color: var(--muted);
