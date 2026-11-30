@@ -22,7 +22,7 @@ funcionar en el navegador sin instalar nada y dar exactamente el mismo resultado
    - `rv-core`: memoria, modelos de procesador, caché, periféricos y llamadas al sistema.
    - `rv-wasm`: la única pieza que conoce `wasm-bindgen`.
    - `rv-cli`: ejecuta programas desde la terminal; es lo que usan los tests de conformidad.
-3. **Alcance de la ISA**: RV32I y la extensión M primero. La extensión C y RV64 quedan fuera hasta
+3. **Alcance de la ISA** (ampliado por el ADR 0007): RV32I y la extensión M primero. La extensión C y RV64 quedan fuera hasta
    que lo anterior esté terminado y probado.
 4. **Modelos de procesador** detrás de un mismo trait: un ciclo (referencia), cinco etapas sin
    forwarding ni detección de riesgos, con detección de riesgos, con forwarding y detección, y
