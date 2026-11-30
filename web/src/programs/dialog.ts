@@ -43,6 +43,8 @@ export interface ProgramsHost {
   readonly saved: (origin: Origin) => void;
   readonly storage: () => ProgramStorage;
   readonly currentUrl: () => string;
+  // ISA elegida: va en el enlace (ADR 0007).
+  readonly isa: () => string;
   readonly writeClipboard: (text: string) => Promise<void>;
 }
 
@@ -139,8 +141,9 @@ export class ProgramsDialog {
     this.#ui.name.focus();
   }
 
-  /** Al abrir un enlace con cambios sin guardar en el editor: se pregunta antes de pisarlos. */
-  confirmLink(source: string): void {
+  /** Al abrir un enlace con cambios sin guardar en el editor: se pregunta antes de pisarlos, y
+   *  `open` lo abre si se acepta. */
+  confirmLink(open: () => void): void {
     if (!this.isOpen) {
       this.#ui.dialog.showModal();
       this.#ui.open.setAttribute('aria-expanded', 'true');
@@ -152,7 +155,7 @@ export class ProgramsDialog {
       toList: false,
       run: () => {
         this.#ui.dialog.close();
-        this.#host.load(source, { kind: 'link', source });
+        open();
       },
     });
   }
@@ -214,7 +217,7 @@ export class ProgramsDialog {
     const request = ++this.#linkRequest;
     this.#ui.link.value = '';
     this.#ui.copy.disabled = true;
-    shareLink(this.#host.currentUrl(), this.#host.source()).then(
+    shareLink(this.#host.currentUrl(), this.#host.source(), this.#host.isa()).then(
       (link) => {
         if (request === this.#linkRequest) {
           this.#ui.link.value = link;

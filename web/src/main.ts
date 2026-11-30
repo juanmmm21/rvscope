@@ -5,6 +5,7 @@ import {
   type CacheKind,
   type CacheSettings,
   type Core,
+  type IsaInfo,
   type Label,
   type Machine,
   type ModelInfo,
@@ -55,25 +56,26 @@ function element<T extends HTMLElement>(selector: string, type: new () => T): T 
 // Se pide con una función porque ya leer `window.localStorage` puede lanzar.
 const storage = (): Storage => window.localStorage;
 
-// El modelo elegido se recuerda entre visitas; si el almacenamiento no está disponible (modo
-// privado, cuota), simplemente se empieza por el de un ciclo.
+// El modelo y la ISA elegidos se recuerdan entre visitas; si el almacenamiento no está
+// disponible (modo privado, cuota), simplemente se empieza por el de un ciclo y RV32IM.
 const MODEL_KEY = 'rvscope.model';
+const ISA_KEY = 'rvscope.isa';
 
-function storedModel(models: readonly ModelInfo[]): string | null {
+function storedChoice(key: string, choices: readonly { readonly id: string }[]): string | null {
   try {
-    const id = window.localStorage.getItem(MODEL_KEY);
-    return models.some((model) => model.id === id) ? id : null;
+    const id = window.localStorage.getItem(key);
+    return choices.some((choice) => choice.id === id) ? id : null;
   } catch (error: unknown) {
-    console.warn('rvscope: no se pudo leer el modelo guardado', error);
+    console.warn(`rvscope: no se pudo leer ${key}`, error);
     return null;
   }
 }
 
-function storeModel(id: string): void {
+function storeChoice(key: string, id: string): void {
   try {
-    window.localStorage.setItem(MODEL_KEY, id);
+    window.localStorage.setItem(key, id);
   } catch (error: unknown) {
-    console.warn('rvscope: no se pudo guardar el modelo', error);
+    console.warn(`rvscope: no se pudo guardar ${key}`, error);
   }
 }
 
@@ -96,7 +98,7 @@ function describeError(error: unknown): string {
 
 function renderAssembly(report: AssembleReport, target: HTMLElement): void {
   if (report.ok) {
-    const bytes = report.listing.length * 4;
+    const bytes = report.listing.reduce((total, line) => total + line.size, 0);
     target.dataset.state = 'ok';
     target.textContent = `ensamblado · ${plural(report.listing.length, 'instrucción', 'instrucciones')} · ${plural(bytes, 'byte', 'bytes')}`;
     return;
@@ -136,6 +138,7 @@ function describeRun(snapshot: Snapshot, running: boolean, breakpointLine: numbe
 
 interface Controls {
   readonly model: HTMLSelectElement;
+  readonly isa: HTMLSelectElement;
   readonly modelNote: HTMLElement;
   readonly assemble: HTMLButtonElement;
   readonly reset: HTMLButtonElement;
@@ -165,6 +168,7 @@ interface Controls {
 function findControls(): Controls {
   return {
     model: element('#model', HTMLSelectElement),
+    isa: element('#isa', HTMLSelectElement),
     modelNote: element('#model-note', HTMLElement),
     assemble: element('#assemble', HTMLButtonElement),
     reset: element('#reset', HTMLButtonElement),
@@ -340,12 +344,14 @@ class Workbench {
       },
       storage,
       currentUrl: () => window.location.href,
+      isa: () => this.#machine.isa,
       writeClipboard: (text) => navigator.clipboard.writeText(text),
     });
     this.#memory = new MemoryPanel(this.#ui.memory, (error) => {
       this.#fail(error);
     });
     this.#setupModels();
+    this.#setupIsas();
     this.#ui.speed.max = String(SPEEDS.length - 1);
     this.#ui.speed.value = String(DEFAULT_SPEED_INDEX);
     this.#runner = new Runner(
@@ -404,14 +410,24 @@ class Workbench {
       this.#programs.open(shared.message);
       return;
     }
-    if (shared.source === this.#editor.source()) {
+    // Un enlace sin ISA es de antes de poder elegirla: de RV32IM, la primera.
+    const isa = shared.isa ?? this.#core.isas[0]?.id ?? this.#machine.isa;
+    if (shared.source === this.#editor.source() && isa === this.#machine.isa) {
       return;
     }
+    const open = (): void => {
+      if (this.#core.isas.some((info) => info.id === isa)) {
+        this.#selectIsa(isa);
+      } else {
+        console.warn(`rvscope: el enlace pide una ISA que no hay («${isa}»)`);
+      }
+      this.#loadSource(shared.source, { kind: 'link', source: shared.source });
+    };
     if (this.#edited()) {
-      this.#programs.confirmLink(shared.source);
+      this.#programs.confirmLink(open);
       return;
     }
-    this.#loadSource(shared.source, { kind: 'link', source: shared.source });
+    open();
   }
 
   // Sin cambios = el texto es el que se cargó, sea un ejemplo, un guardado o un enlace.
@@ -453,12 +469,58 @@ class Workbench {
       option.title = model.title;
       select.append(option);
     }
-    const stored = storedModel(this.#core.models);
+    const stored = storedChoice(MODEL_KEY, this.#core.models);
     if (stored !== null) {
       this.#machine.setModel(stored);
     }
     select.value = this.#machine.model;
     this.#showModel();
+  }
+
+  #setupIsas(): void {
+    const select = this.#ui.isa;
+    for (const isa of this.#core.isas) {
+      const option = document.createElement('option');
+      option.value = isa.id;
+      option.textContent = isa.label;
+      option.title = isa.title;
+      select.append(option);
+    }
+    const stored = storedChoice(ISA_KEY, this.#core.isas);
+    if (stored !== null) {
+      this.#machine.setIsa(stored);
+    }
+    this.#showIsa();
+  }
+
+  #currentIsa(): IsaInfo | undefined {
+    return this.#core.isas.find((info) => info.id === this.#machine.isa);
+  }
+
+  #showIsa(): void {
+    this.#ui.isa.value = this.#machine.isa;
+    this.#ui.isa.title = this.#currentIsa()?.title ?? '';
+  }
+
+  // Elige la ISA sin ensamblar; quien llama ensambla después. Una ISA desconocida no llega
+  // aquí: el selector y el enlace solo ofrecen las del núcleo.
+  #selectIsa(id: string): void {
+    this.#machine.setIsa(id);
+    storeChoice(ISA_KEY, id);
+    this.#showIsa();
+  }
+
+  // Otra ISA cambia el código ensamblado (o lo hace inválido): se vuelve a ensamblar al
+  // momento, como al cargar un programa.
+  #changeIsa(id: string): void {
+    try {
+      this.#selectIsa(id);
+    } catch (error: unknown) {
+      this.#showIsa();
+      this.#fail(error);
+      return;
+    }
+    this.#assemble();
   }
 
   #currentModel(): ModelInfo | undefined {
@@ -510,7 +572,7 @@ class Workbench {
       this.#fail(error);
       return;
     }
-    storeModel(id);
+    storeChoice(MODEL_KEY, id);
     this.#showModel();
     this.#render();
   }
@@ -549,6 +611,9 @@ class Workbench {
     const ui = this.#ui;
     ui.model.addEventListener('change', () => {
       this.#changeModel(ui.model.value);
+    });
+    ui.isa.addEventListener('change', () => {
+      this.#changeIsa(ui.isa.value);
     });
     ui.assemble.addEventListener('click', () => {
       this.#assemble();

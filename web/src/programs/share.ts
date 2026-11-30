@@ -3,6 +3,8 @@
 // salga del enlace.
 
 export const SHARE_KEY = 'code';
+// ISA con la que se ensambla (ADR 0007). Los enlaces de antes no la llevan: eran de RV32IM.
+export const ISA_KEY = 'isa';
 
 // Un enlace ajeno puede traer cualquier cosa: se para de descomprimir pasado este tamaño para
 // que un fragmento pequeño no se convierta en cientos de megas.
@@ -10,7 +12,7 @@ export const MAX_SHARED_BYTES = 256 * 1024;
 
 export type SharedProgram =
   | { readonly kind: 'none' }
-  | { readonly kind: 'ok'; readonly source: string }
+  | { readonly kind: 'ok'; readonly source: string; readonly isa: string | null }
   | { readonly kind: 'error'; readonly message: string };
 
 const FORMAT = 'deflate-raw';
@@ -73,24 +75,26 @@ async function collect(
   return bytes;
 }
 
-/** Fragmento (sin `#`) que lleva el programa. */
-export async function encodeSharedFragment(source: string): Promise<string> {
+/** Fragmento (sin `#`) que lleva el programa y la ISA con la que se ensambla. */
+export async function encodeSharedFragment(source: string, isa: string): Promise<string> {
   const bytes = new TextEncoder().encode(source);
   const compressed = await collect(
     new Blob([bytes]).stream().pipeThrough(new CompressionStream(FORMAT)),
     Number.POSITIVE_INFINITY,
   );
-  return `${SHARE_KEY}=${toBase64Url(compressed)}`;
+  const params = new URLSearchParams({ [SHARE_KEY]: toBase64Url(compressed), [ISA_KEY]: isa });
+  return params.toString();
 }
 
 /** Enlace completo: la dirección actual sin su fragmento, más el del programa. */
-export async function shareLink(currentUrl: string, source: string): Promise<string> {
+export async function shareLink(currentUrl: string, source: string, isa: string): Promise<string> {
   const url = new URL(currentUrl);
-  url.hash = await encodeSharedFragment(source);
+  url.hash = await encodeSharedFragment(source, isa);
   return url.href;
 }
 
-/** Lee el programa de un fragmento (con o sin `#`). Sin `code=` no hay programa. */
+/** Lee el programa de un fragmento (con o sin `#`). Sin `code=` no hay programa; sin `isa=`,
+ *  `isa` es `null` (un enlace de antes de poder elegirla). */
 export async function decodeSharedFragment(fragment: string): Promise<SharedProgram> {
   const params = new URLSearchParams(fragment.startsWith('#') ? fragment.slice(1) : fragment);
   const encoded = params.get(SHARE_KEY);
@@ -122,7 +126,11 @@ export async function decodeSharedFragment(fragment: string): Promise<SharedProg
     return broken;
   }
   try {
-    return { kind: 'ok', source: new TextDecoder('utf-8', { fatal: true }).decode(raw) };
+    return {
+      kind: 'ok',
+      source: new TextDecoder('utf-8', { fatal: true }).decode(raw),
+      isa: params.get(ISA_KEY),
+    };
   } catch (error: unknown) {
     if (error instanceof TypeError) {
       return broken;
