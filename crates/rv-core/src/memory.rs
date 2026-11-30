@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use rv_asm::Program;
+use rv_isa::{Isa, is_compressed};
 use serde::Serialize;
 use thiserror::Error;
 
@@ -133,6 +134,24 @@ impl Memory {
     pub fn fetch(&self, address: u32) -> Result<u32, MemoryError> {
         self.check(address, Width::Word, AccessKind::Fetch)?;
         Ok(self.read_raw(address, Width::Word))
+    }
+
+    /// Lee los bits de la instrucción de `address` según la ISA. Sin C es una palabra alineada a
+    /// 4; con C se lee la media palabra de `address` (alineada a 2) y, si no es comprimida, la
+    /// siguiente, porque una instrucción de 32 bits puede empezar en `pc % 4 == 2` y cruzar el
+    /// final de una página o del código. Una comprimida vuelve en los 16 bits bajos.
+    pub fn fetch_instruction(&self, address: u32, isa: Isa) -> Result<u32, MemoryError> {
+        if !isa.compressed {
+            return self.fetch(address);
+        }
+        self.check(address, Width::Half, AccessKind::Fetch)?;
+        let low = self.read_raw(address, Width::Half);
+        if is_compressed(low as u16) {
+            return Ok(low);
+        }
+        let next = address.wrapping_add(2);
+        self.check(next, Width::Half, AccessKind::Fetch)?;
+        Ok(low | (self.read_raw(next, Width::Half) << 16))
     }
 
     /// Lectura de datos extendida con ceros; extender el signo (`lb`, `lh`) es cosa del procesador.
@@ -314,6 +333,39 @@ mod tests {
             Err(MemoryError::Misaligned { .. })
         ));
         assert!(memory.load(0x1000_0001, Width::Byte).is_ok());
+    }
+
+    #[test]
+    fn instruction_fetch_follows_the_isa() {
+        let layout = rv_asm::Layout::default();
+        let source = "c.li a0, 5\naddi a1, a0, 1\n";
+        let program = rv_asm::assemble_with_isa(source, layout, Isa::RV32IMC).unwrap();
+        let memory = Memory::with_program(&program).unwrap();
+        assert_eq!(memory.fetch_instruction(0, Isa::RV32IMC), Ok(0x4515));
+        assert_eq!(
+            memory.fetch_instruction(2, Isa::RV32IMC),
+            Ok(program.listing[1].word)
+        );
+        assert_eq!(
+            memory.fetch_instruction(1, Isa::RV32IMC),
+            Err(MemoryError::Misaligned {
+                address: 1,
+                width: Width::Half,
+                access: AccessKind::Fetch
+            })
+        );
+        // Sin C, la búsqueda es de 4 bytes alineados, como siempre.
+        assert!(matches!(
+            memory.fetch_instruction(2, Isa::RV32IM),
+            Err(MemoryError::Misaligned {
+                width: Width::Word,
+                ..
+            })
+        ));
+        assert_eq!(
+            memory.fetch_instruction(0, Isa::RV32IM),
+            Ok(u32::from_le_bytes([0x15, 0x45, 0x93, 0x05]))
+        );
     }
 
     #[test]

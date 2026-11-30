@@ -1,7 +1,7 @@
 //! Estado arquitectónico: lo que un programa puede observar (pc, registros y memoria).
 
 use rv_asm::Program;
-use rv_isa::Reg;
+use rv_isa::{Isa, Reg};
 use serde::Serialize;
 
 use crate::map::MapError;
@@ -43,6 +43,8 @@ impl Registers {
 /// consola cuenta: lo que un programa imprime también es observable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchState {
+    /// Con la que se ensambló el programa: dice cómo se buscan y alinean las instrucciones.
+    pub isa: Isa,
     pub pc: u32,
     pub registers: Registers,
     pub memory: Memory,
@@ -56,6 +58,7 @@ impl ArchState {
         let mut registers = Registers::new();
         registers.write(Reg::SP, memory.map().initial_sp());
         Ok(ArchState {
+            isa: program.isa,
             pc: program.entry,
             registers,
             memory,
