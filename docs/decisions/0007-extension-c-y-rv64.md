@@ -62,3 +62,9 @@ de un ciclo y pasan los riscv-tests de lo que admiten.
 - RV64 ensancha registros, direcciones, cables de la ruta de datos, la tabla de memoria y la caché.
   Es la parte más larga y va en varias casillas.
 - La chuleta crece con dos grupos nuevos (comprimidas y las de 64 bits), sin recortar nada.
+- **Ancho en el núcleo** (decidido en la casilla de rv-core de 64 bits): registros, `pc` y
+  direcciones son `u64` en las dos bases, sin un tipo por base. En RV32 los modelos solo escriben
+  valores de 32 bits (todo resultado se recorta al ancho de la base), así que un valor de RV32 es
+  el mismo número que antes y la web lo sigue recibiendo igual. La memoria sigue siendo un
+  espacio físico de 32 bits: en RV64 solo existen las direcciones que son la extensión de signo
+  de una de 32 bits, y cualquier otra es un acceso fuera del mapa.
