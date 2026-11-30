@@ -291,17 +291,7 @@ impl CompressedSpec {
     /// Sintaxis completa, p. ej. `c.addi rd, imm`. Los registros de tres bits llevan prima.
     pub fn syntax(&self) -> String {
         let reg = |slot: Option<CRegSlot>, name: &str| self.slot_name(slot, name);
-        let imm = match self.immediate {
-            Some(immediate) if immediate.nonzero => {
-                if immediate.signed {
-                    "nzimm"
-                } else {
-                    "nzuimm"
-                }
-            }
-            Some(immediate) if !immediate.signed => "uimm",
-            _ => "imm",
-        };
+        let imm = self.immediate_kind();
         let rd = reg(self.rd, "rd");
         let rs1 = reg(self.rs1, "rs1");
         let rs2 = reg(self.rs2, "rs2");
@@ -367,12 +357,28 @@ impl CompressedSpec {
         }
     }
 
+    /// Cómo llama la especificación al inmediato según sea con signo y pueda valer cero:
+    /// `imm`, `uimm`, `nzimm` o `nzuimm`.
+    pub fn immediate_kind(&self) -> &'static str {
+        match self.immediate {
+            Some(immediate) if immediate.nonzero => {
+                if immediate.signed {
+                    "nzimm"
+                } else {
+                    "nzuimm"
+                }
+            }
+            Some(immediate) if !immediate.signed => "uimm",
+            _ => "imm",
+        }
+    }
+
     /// rd y rs1 son el mismo campo: la instrucción lee y escribe el mismo registro.
     pub fn tied(&self) -> bool {
         matches!((self.rd, self.rs1), (Some(rd), Some(rs1)) if rd.field == rs1.field)
     }
 
-    fn slot_name(&self, slot: Option<CRegSlot>, name: &str) -> String {
+    pub(crate) fn slot_name(&self, slot: Option<CRegSlot>, name: &str) -> String {
         match slot {
             Some(slot) if slot.field.is_prime() => format!("{name}'"),
             _ => name.to_owned(),

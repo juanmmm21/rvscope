@@ -4,6 +4,7 @@
 //! rvscope: el ensamblador, el simulador y la chuleta de la interfaz salen de ella.
 
 mod compressed;
+mod compressed_layout;
 mod format;
 mod instruction;
 mod isa;
@@ -17,6 +18,7 @@ pub use compressed::{
     CompressedInstruction, CompressedSpec, Expansion, FixedBits, ImmPiece, RegRule, Source,
     find_compressed, is_compressed,
 };
+pub use compressed_layout::CompressedField;
 pub use format::{BitField, Format};
 pub use instruction::{DecodeError, EncodeError, Instruction, fence_set};
 pub use isa::{Isa, UnknownIsa};
