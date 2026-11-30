@@ -1,4 +1,5 @@
 import type { ModelInfo, PipelineTable, RegisterInfo } from '../core';
+import type { Xlen } from '../inspect/format';
 import { describeTable, tableView, type TableCellView, type TableView } from './table';
 
 export interface PipelineTableElements {
@@ -24,8 +25,8 @@ export class PipelineTablePanel {
     this.#registers = registers;
   }
 
-  // `table` es `null` sin programa ensamblado.
-  render(model: ModelInfo, table: PipelineTable | null): void {
+  // `table` es `null` sin programa ensamblado; `xlen`, el ancho de la ISA del programa.
+  render(model: ModelInfo, table: PipelineTable | null, xlen: Xlen): void {
     const { section, scroller, caption } = this.#elements;
     section.hidden = !model.pipelined;
     if (!model.pipelined) {
@@ -35,6 +36,7 @@ export class PipelineTablePanel {
       table ?? { first_cycle: 0, last_cycle: 0, rows: [] },
       this.#registers,
       model.lanes,
+      xlen,
     );
     // Se sigue al ciclo en curso (a la derecha) y a la instrucción más nueva (abajo), salvo
     // que se haya desplazado hacia atrás para mirar algo.

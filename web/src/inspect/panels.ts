@@ -1,5 +1,5 @@
 import type { Region, RegisterInfo, Snapshot } from '../core';
-import { VALUE_FORMATS, formatValue, type ValueFormat } from './format';
+import { VALUE_FORMATS, formatValue, xlenOf, type ValueFormat } from './format';
 import {
   PAGE_BYTES,
   ROW_BYTES,
@@ -8,6 +8,7 @@ import {
   memoryRows,
   pageFor,
   parseAddress,
+  physicalAddress,
   regionAt,
   type AddressContext,
   type MemoryUnit,
@@ -90,8 +91,9 @@ export class RegisterPanel {
   render(snapshot: Snapshot | null): void {
     this.#last = snapshot;
     const changed = new Set(snapshot?.changed ?? []);
+    const xlen = xlenOf(snapshot?.isa);
     this.#values.forEach((value, index) => {
-      const text = formatValue(snapshot?.registers[index] ?? 0, this.#format);
+      const text = formatValue(snapshot?.registers[index] ?? 0n, this.#format, xlen);
       if (value.textContent !== text) {
         value.textContent = text;
       }
@@ -293,7 +295,7 @@ export class MemoryPanel {
     if (source === null || snapshot === null) {
       return;
     }
-    const sp = snapshot.registers[SP] ?? 0;
+    const sp = physicalAddress(snapshot.registers[SP] ?? 0n);
     if (this.#followSp) {
       this.#page = pageFor(sp, regionAt(sp, this.#regions));
     }

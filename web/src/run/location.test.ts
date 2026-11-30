@@ -12,7 +12,7 @@ const map = sourceMap(listing);
 
 function slot(pc: number, line: number | null): Slot {
   return {
-    pc,
+    pc: BigInt(pc),
     word: 0x13,
     text: 'nop',
     length: 4,
@@ -37,7 +37,7 @@ function snapshot(pc: number, stages: StageSnapshot[], halt: Snapshot['halt'] = 
     model: 'single',
     isa: 'rv32im',
     status: halt === null ? 'ready' : 'halted',
-    pc,
+    pc: BigInt(pc),
     registers: [],
     changed: [],
     stats: { cycles: 0, retired: 0, stalls: 0, flushed: 0, dual_issues: 0, cpi: null },
@@ -78,9 +78,9 @@ describe('executionLocation', () => {
   });
 
   it('parado marca donde terminó y si fue un fallo', () => {
-    const fault = { pc: 4, line: 3, kind: 'fault', code: null, message: 'x' } as const;
+    const fault = { pc: 4n, line: 3, kind: 'fault', code: null, message: 'x' } as const;
     expect(executionLocation(snapshot(4, [], fault), map)).toEqual({ line: 3, kind: 'fault' });
-    const ebreak = { pc: 12, line: 5, kind: 'breakpoint', code: null, message: 'x' } as const;
+    const ebreak = { pc: 12n, line: 5, kind: 'breakpoint', code: null, message: 'x' } as const;
     expect(executionLocation(snapshot(12, [], ebreak), map)).toEqual({ line: 5, kind: 'halted' });
   });
 

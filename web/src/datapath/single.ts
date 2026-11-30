@@ -1,4 +1,5 @@
 import type { AluWires, Control, RegisterInfo, Slot, Snapshot } from '../core';
+import type { Xlen } from '../inspect/format';
 
 // Qué enseña el diagrama del procesador de un ciclo para la instrucción que acaba de ejecutar.
 // Solo traduce lo que dice el núcleo (señales de control y cables) a qué cable está en uso, qué
@@ -40,22 +41,24 @@ export type MuxId = (typeof MUX_IDS)[number];
 export interface WireState {
   readonly active: boolean;
   // Valor que se rotula en el cable, si ese cable lleva rótulo.
-  readonly value: number | null;
+  readonly value: bigint | null;
 }
 
 export interface MemoryAccessView {
   readonly kind: 'load' | 'store';
-  readonly address: number;
-  readonly value: number;
+  readonly address: bigint;
+  readonly value: bigint;
 }
 
 export interface SingleCycleState {
+  // Ancho con el que se rotulan los valores.
+  readonly xlen: Xlen;
   readonly wires: Readonly<Record<WireId, WireState>>;
   // Entrada elegida de cada multiplexor, de arriba abajo; `null` si no se usa.
   readonly muxes: Readonly<Record<MuxId, number | null>>;
   // Cierto si la instrucción llegó a decodificarse (hay señales de control).
   readonly decoded: boolean;
-  readonly pc: number | null;
+  readonly pc: bigint | null;
   readonly word: number | null;
   // Bytes buscados: lo que suma el sumador y las cifras de `word` (4 en una comprimida).
   readonly length: 2 | 4;
@@ -68,10 +71,10 @@ export interface SingleCycleState {
     readonly rs2: string | null;
     readonly rd: string | null;
   };
-  readonly alu: { readonly label: string; readonly out: number } | null;
+  readonly alu: { readonly label: string; readonly out: bigint } | null;
   readonly memory: MemoryAccessView | null;
   // Valor que se escribe en `rd`.
-  readonly written: number | null;
+  readonly written: bigint | null;
   readonly trap: string | null;
 }
 
@@ -125,7 +128,7 @@ export function controlSignals(
   return signals;
 }
 
-export function wireState(active: boolean, value: number | null = null): WireState {
+export function wireState(active: boolean, value: bigint | null = null): WireState {
   return { active, value: active ? value : null };
 }
 
@@ -160,10 +163,12 @@ export function singleCycleSlot(snapshot: Snapshot): Slot | null {
 export function singleCycleState(
   slot: Slot | null,
   registers: readonly RegisterInfo[],
+  xlen: Xlen,
 ): SingleCycleState {
   const control = slot?.control ?? null;
   const wires = slot?.wires ?? null;
   const base = {
+    xlen,
     pc: slot?.pc ?? null,
     word: slot?.word ?? null,
     length: slot?.length ?? 4,

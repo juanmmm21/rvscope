@@ -1,4 +1,4 @@
-import { hexCode, hexWord } from '../inspect/format';
+import { hexCode, hexValue } from '../inspect/format';
 import { ALU_OUTLINE, BOXES, MUXES, VIEW_BOX, WIRES, WIRE_LABELS } from './layout';
 import { MUX_IDS, WIRE_IDS, type MuxId, type SingleCycleState, type WireId } from './single';
 import {
@@ -121,14 +121,14 @@ export class SingleCycleDiagram {
     const layers = { idle: this.#idle, active: this.#active };
     for (const id of WIRE_IDS) {
       const { active, value } = state.wires[id];
-      showWire(this.#wires[id], active, value === null ? '' : hexWord(value), layers);
+      showWire(this.#wires[id], active, value === null ? '' : hexValue(value, state.xlen), layers);
     }
     for (const id of MUX_IDS) {
       selectInput(this.#muxes[id], MUXES[id], state.muxes[id]);
     }
 
     const parts = this.#parts;
-    parts.pc.textContent = state.pc === null ? '' : hexWord(state.pc);
+    parts.pc.textContent = state.pc === null ? '' : hexValue(state.pc, state.xlen);
     parts.adder.textContent = `+${String(state.length)}`;
     parts.word.textContent = state.word === null ? '' : `0x${hexCode(state.word, state.length)}`;
     fitText(
@@ -146,11 +146,12 @@ export class SingleCycleDiagram {
     parts.ports.rs2.textContent = `rs2 ${state.registers.rs2 ?? ''}`;
     parts.ports.rd.textContent = `rd ${state.registers.rd ?? ''}`;
     parts.alu.textContent = state.alu?.label ?? '';
-    parts.aluOut.textContent = state.alu === null ? '' : hexWord(state.alu.out);
+    parts.aluOut.textContent = state.alu === null ? '' : hexValue(state.alu.out, state.xlen);
     const memory = state.memory;
     parts.dataKind.textContent = memory === null ? '' : memory.kind === 'load' ? 'lee' : 'escribe';
-    parts.dataAddress.textContent = memory === null ? '' : `@ ${hexWord(memory.address)}`;
-    parts.dataValue.textContent = memory === null ? '' : hexWord(memory.value);
+    parts.dataAddress.textContent =
+      memory === null ? '' : `@ ${hexValue(memory.address, state.xlen)}`;
+    parts.dataValue.textContent = memory === null ? '' : hexValue(memory.value, state.xlen);
     parts.dataValue.dataset.written = String(memory?.kind === 'store');
 
     const used: Readonly<Record<string, boolean>> = {

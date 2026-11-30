@@ -1,4 +1,5 @@
 import type { Bypass, Operand, RegisterInfo, Slot, Snapshot } from '../core';
+import { xlenOf, type Xlen } from '../inspect/format';
 import {
   aluLabel,
   controlSignals,
@@ -108,6 +109,8 @@ export interface ForwardSource {
 }
 
 export interface PipelineState {
+  // Ancho con el que se rotulan los valores.
+  readonly xlen: Xlen;
   // Vía que se dibuja y cuántas tiene el procesador.
   readonly lane: number;
   readonly lanes: number;
@@ -115,7 +118,7 @@ export interface PipelineState {
   readonly wires: Readonly<Record<PipelineWireId, WireState>>;
   readonly muxes: Readonly<Record<PipelineMuxId, number | null>>;
   // IF
-  readonly pc: number | null;
+  readonly pc: bigint | null;
   readonly word: number | null;
   // Bytes buscados (lo que suma el sumador) y, en una comprimida, su expansión.
   readonly length: 2 | 4;
@@ -124,7 +127,7 @@ export interface PipelineState {
   readonly decoding: string | null;
   readonly signals: readonly string[];
   // EX
-  readonly alu: { readonly label: string; readonly out: number } | null;
+  readonly alu: { readonly label: string; readonly out: bigint } | null;
   readonly bypasses: { readonly a: ForwardSource | null; readonly b: ForwardSource | null };
   // MEM
   readonly memory: MemoryAccessView | null;
@@ -134,7 +137,7 @@ export interface PipelineState {
     readonly rs2: string | null;
     readonly rd: string | null;
   };
-  readonly written: number | null;
+  readonly written: bigint | null;
 }
 
 type Lanes = Partial<Record<PipelineStage, { readonly slot: Slot | null }>>;
@@ -336,6 +339,7 @@ export function pipelineState(
   };
 
   return {
+    xlen: xlenOf(snapshot?.isa),
     lane,
     lanes: laneCount(snapshot),
     stages: PIPELINE_STAGES.map((stage) => card(stage, lanes[stage])),

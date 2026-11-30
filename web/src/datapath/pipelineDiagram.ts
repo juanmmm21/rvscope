@@ -1,4 +1,4 @@
-import { hexCode, hexWord } from '../inspect/format';
+import { hexCode, hexValue } from '../inspect/format';
 import {
   PIPELINE_MUX_IDS,
   PIPELINE_STAGES,
@@ -225,7 +225,7 @@ export class PipelineDiagram {
       const parts = this.#wires[id];
       if (parts !== undefined) {
         const { active, value } = state.wires[id];
-        showWire(parts, active, value === null ? '' : hexWord(value), this.#layers);
+        showWire(parts, active, value === null ? '' : hexValue(value, state.xlen), this.#layers);
       }
     }
     for (const id of PIPELINE_MUX_IDS) {
@@ -244,7 +244,7 @@ export class PipelineDiagram {
     }
 
     const parts = this.#parts;
-    parts.pc.textContent = state.pc === null ? '' : hexWord(state.pc);
+    parts.pc.textContent = state.pc === null ? '' : hexValue(state.pc, state.xlen);
     parts.adder.textContent = `+${String(state.length)}`;
     parts.word.textContent = state.word === null ? '' : `0x${hexCode(state.word, state.length)}`;
     fitText(
@@ -263,8 +263,9 @@ export class PipelineDiagram {
     parts.alu.textContent = state.alu?.label ?? '';
     const memory = state.memory;
     parts.dataKind.textContent = memory === null ? '' : memory.kind === 'load' ? 'lee' : 'escribe';
-    parts.dataAddress.textContent = memory === null ? '' : `@ ${hexWord(memory.address)}`;
-    parts.dataValue.textContent = memory === null ? '' : hexWord(memory.value);
+    parts.dataAddress.textContent =
+      memory === null ? '' : `@ ${hexValue(memory.address, state.xlen)}`;
+    parts.dataValue.textContent = memory === null ? '' : hexValue(memory.value, state.xlen);
     parts.dataValue.dataset.written = String(memory?.kind === 'store');
     if (parts.sources !== null) {
       for (const operand of ['a', 'b'] as const) {

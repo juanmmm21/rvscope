@@ -1,5 +1,5 @@
 import type { Bypass, PipelineTable, RegisterInfo, StageId, TraceBypass, TraceCell } from '../core';
-import { hexWord } from '../inspect/format';
+import { hexValue, type Xlen } from '../inspect/format';
 import { plural } from '../run/stats';
 
 // Celda de la tabla ya preparada para pintar: lo que se ve y la frase que lo cuenta entero.
@@ -89,6 +89,7 @@ export function tableView(
   table: PipelineTable,
   registers: readonly RegisterInfo[],
   lanes: number,
+  xlen: Xlen,
 ): TableView {
   const first = table.first_cycle;
   const last = table.last_cycle;
@@ -115,7 +116,7 @@ export function tableView(
     }
     return {
       label: row.text ?? 'sin decodificar',
-      address: hexWord(row.pc),
+      address: hexValue(row.pc, xlen),
       line: row.line,
       cells,
     };

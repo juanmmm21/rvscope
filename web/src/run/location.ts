@@ -1,4 +1,5 @@
 import type { ListingLine, Snapshot } from '../core';
+import { physicalAddress } from '../inspect/memory';
 
 // Traducciones entre líneas del código y direcciones, sacadas del listado del ensamblador.
 
@@ -55,7 +56,7 @@ export function executionLocation(snapshot: Snapshot, map: SourceMap): Execution
   }
   const fetch = snapshot.stages.find((stage) => stage.stage === 'if');
   if (fetch === undefined) {
-    const line = map.lineOfAddress.get(snapshot.pc);
+    const line = map.lineOfAddress.get(physicalAddress(snapshot.pc));
     return line === undefined ? null : { line, kind: 'next' };
   }
   for (const slot of fetch.lanes) {

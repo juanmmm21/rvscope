@@ -26,6 +26,7 @@ import { ProgramsDialog, type ProgramsElements } from './programs/dialog';
 import { decodeSharedFragment } from './programs/share';
 import { isEdited, readDraft, writeDraft, type Draft, type Origin } from './programs/store';
 import { referenceIndex } from './editor/reference';
+import { xlenOf } from './inspect/format';
 import { MemoryPanel, RegisterPanel, radioGroup, type MemoryElements } from './inspect/panels';
 import { breakpointAddresses, executionLocation, sourceMap, type SourceMap } from './run/location';
 import { Runner, browserScheduler } from './run/runner';
@@ -550,7 +551,7 @@ class Workbench {
     }
     this.#datapath.render(model, snapshot);
     if (snapshot === null || !model.pipelined) {
-      this.#pipeline.render(model, null);
+      this.#pipeline.render(model, null, 32);
       return;
     }
     let table: PipelineTable;
@@ -560,7 +561,7 @@ class Workbench {
       this.#fail(error);
       return;
     }
-    this.#pipeline.render(model, table);
+    this.#pipeline.render(model, table, xlenOf(snapshot.isa));
   }
 
   // Cambiar de procesador empieza de cero con el mismo programa; los puntos de parada viven en

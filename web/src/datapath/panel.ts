@@ -1,4 +1,5 @@
 import type { ModelInfo, RegisterInfo, Snapshot } from '../core';
+import { xlenOf } from '../inspect/format';
 import { SingleCycleDiagram } from './diagram';
 import { describePipeline, pipelineState } from './pipeline';
 import { PipelineDiagram } from './pipelineDiagram';
@@ -56,6 +57,7 @@ export class DatapathPanel {
       const state = singleCycleState(
         snapshot === null ? null : singleCycleSlot(snapshot),
         this.#registers,
+        xlenOf(snapshot?.isa),
       );
       diagram.update(state);
       this.#elements.caption.textContent = describeCycle(state);

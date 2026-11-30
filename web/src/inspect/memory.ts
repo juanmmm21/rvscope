@@ -19,7 +19,15 @@ export interface AccessMark {
   readonly size: number;
 }
 
-const WIDTH_BYTES = { byte: 1, half: 2, word: 4 } as const;
+const WIDTH_BYTES = { byte: 1, half: 2, word: 4, double: 8 } as const;
+
+// Dirección física del mapa que corresponde a una del programa: sus 32 bits bajos. En RV64 las
+// únicas direcciones con memoria detrás son la extensión de signo de una de 32 bits (la E/S en
+// 0xFFFF_FFFF_FFFF_0000), así que esto es exactamente lo que hace el núcleo con las válidas
+// (ADR 0007, punto 8). En RV32 es el mismo número.
+export function physicalAddress(address: bigint): number {
+  return Number(BigInt.asUintN(32, address));
+}
 
 // Accesos a datos del último ciclo: los de la etapa MEM en los segmentados y el de la única
 // etapa en el de un ciclo. Los de WB ya se vieron el ciclo anterior.
@@ -35,7 +43,11 @@ export function lastDataAccesses(snapshot: Snapshot): AccessMark[] {
     }
     const access = slot.data_access;
     if (access.kind === 'load' || access.kind === 'store') {
-      marks.push({ kind: access.kind, address: access.address, size: WIDTH_BYTES[access.width] });
+      marks.push({
+        kind: access.kind,
+        address: physicalAddress(access.address),
+        size: WIDTH_BYTES[access.width],
+      });
     }
   }
   return marks;
@@ -139,7 +151,7 @@ export function memoryRows(
 export interface AddressContext {
   readonly labels: readonly Label[];
   readonly registers: readonly RegisterInfo[];
-  readonly values: readonly number[];
+  readonly values: readonly bigint[];
 }
 
 export type ParsedAddress =
@@ -168,7 +180,7 @@ function resolveName(name: string, context: AddressContext): number | null {
       ? context.registers.find((info) => info.index === 8)
       : context.registers.find((info) => info.abi === lower || info.name === lower);
   if (register !== undefined) {
-    return context.values[register.index] ?? 0;
+    return physicalAddress(context.values[register.index] ?? 0n);
   }
   return context.labels.find((label) => label.name === name)?.address ?? null;
 }

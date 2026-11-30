@@ -12,6 +12,11 @@ import init, {
 
 // Formas de lo que serializa `crates/rv-wasm/src/session.rs`. Se escriben a mano: si cambia un
 // `Serialize` de allí, cambia aquí. `None` llega como `null`.
+//
+// Los valores de la máquina (registros, `pc`, direcciones del programa, datos y cables) llegan
+// como `bigint` en las dos bases: un `number` no guarda 64 bits y la web nunca redondea uno
+// (ADR 0007, punto 9). En RV32 traen 32 bits con ceros arriba. Las direcciones físicas del mapa
+// (listado, etiquetas, memoria, caché) y los contadores siguen siendo `number`.
 
 export interface AsmError {
   readonly line: number;
@@ -198,7 +203,7 @@ export interface Stats {
 }
 
 export interface HaltInfo {
-  readonly pc: number;
+  readonly pc: bigint;
   readonly line: number | null;
   readonly kind: 'exited' | 'breakpoint' | 'fault';
   readonly code: number | null;
@@ -209,7 +214,7 @@ export type Bypass = 'ExMem' | 'MemWb';
 
 export interface Operand {
   readonly reg: number;
-  readonly value: number;
+  readonly value: bigint;
   readonly bypass: Bypass | null;
   // Vía de la instrucción que dio el valor adelantado; va con `bypass` (0 si hay una sola vía).
   readonly bypass_lane: number | null;
@@ -217,14 +222,15 @@ export interface Operand {
 
 export interface DataAccess {
   readonly kind: 'fetch' | 'load' | 'store';
-  readonly address: number;
-  readonly width: 'byte' | 'half' | 'word';
-  readonly value: number;
+  readonly address: bigint;
+  // `double` (8 bytes) solo en RV64.
+  readonly width: 'byte' | 'half' | 'word' | 'double';
+  readonly value: bigint;
 }
 
 export interface RegisterWrite {
   readonly reg: number;
-  readonly value: number;
+  readonly value: bigint;
 }
 
 export interface Control {
@@ -259,6 +265,17 @@ export type AluFunction =
   | 'divu'
   | 'rem'
   | 'remu'
+  // Las `*w` de RV64: operan con los 32 bits bajos y extienden el signo del resultado.
+  | 'addw'
+  | 'subw'
+  | 'sllw'
+  | 'srlw'
+  | 'sraw'
+  | 'mulw'
+  | 'divw'
+  | 'divuw'
+  | 'remw'
+  | 'remuw'
   | 'eq'
   | 'ne'
   | 'lt'
@@ -271,9 +288,9 @@ export interface AluWires {
   readonly function: AluFunction;
   readonly a_source: 'register' | 'pc' | 'zero';
   readonly b_source: 'register' | 'immediate';
-  readonly a: number;
-  readonly b: number;
-  readonly out: number;
+  readonly a: bigint;
+  readonly b: bigint;
+  readonly out: bigint;
 }
 
 // Valores de los cables de la ruta de datos (`rv_core::Wires`); lo que depende de la ejecución
@@ -281,15 +298,15 @@ export interface AluWires {
 export interface Wires {
   // Lo que suma el sumador de la búsqueda (2 tras una comprimida) y `pc + length`.
   readonly length: 2 | 4;
-  readonly fallthrough: number;
-  readonly immediate: number | null;
+  readonly fallthrough: bigint;
+  readonly immediate: bigint | null;
   readonly alu: AluWires | null;
-  readonly target: number | null;
+  readonly target: bigint | null;
   readonly pc_source: 'sequential' | 'target' | 'alu' | null;
 }
 
 export interface Slot {
-  readonly pc: number;
+  readonly pc: bigint;
   readonly word: number | null;
   // 2 si `word` es una media palabra (comprimida).
   readonly length: 2 | 4;
@@ -301,9 +318,9 @@ export interface Slot {
   readonly control: Control | null;
   readonly rs1: Operand | null;
   readonly rs2: Operand | null;
-  readonly result: number | null;
-  readonly next_pc: number | null;
-  readonly address: number | null;
+  readonly result: bigint | null;
+  readonly next_pc: bigint | null;
+  readonly address: bigint | null;
   readonly data_access: DataAccess | null;
   readonly register_write: RegisterWrite | null;
   readonly trap: string | null;
@@ -325,8 +342,8 @@ export interface Snapshot {
   // Con la que se ensambló el programa cargado.
   readonly isa: string;
   readonly status: Status;
-  readonly pc: number;
-  readonly registers: readonly number[];
+  readonly pc: bigint;
+  readonly registers: readonly bigint[];
   readonly changed: readonly number[];
   readonly stats: Stats;
   readonly halt: HaltInfo | null;
@@ -376,7 +393,7 @@ export interface TraceCell {
 
 // Una instrucción dinámica con sus ciclos consecutivos dentro de la ventana.
 export interface TableRow {
-  readonly pc: number;
+  readonly pc: bigint;
   readonly text: string | null;
   readonly line: number | null;
   readonly cells: readonly TraceCell[];

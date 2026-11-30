@@ -16,13 +16,13 @@ const TABLE: PipelineTable = {
   last_cycle: 6,
   rows: [
     {
-      pc: 0,
+      pc: 0n,
       text: 'lw a0, 0(sp)',
       line: 1,
       cells: [cell(3, 'ex'), cell(4, 'mem'), cell(5, 'wb')],
     },
     {
-      pc: 4,
+      pc: 4n,
       text: 'add t0, a0, a0',
       line: 2,
       cells: [
@@ -38,7 +38,7 @@ const TABLE: PipelineTable = {
       ],
     },
     {
-      pc: 8,
+      pc: 8n,
       text: null,
       line: null,
       cells: [cell(5, 'if', { state: 'flushed', trap: true })],
@@ -48,7 +48,7 @@ const TABLE: PipelineTable = {
 
 describe('tableView', () => {
   it('pone una columna por ciclo y cada celda en la suya', () => {
-    const view = tableView(TABLE, REGISTERS, 1);
+    const view = tableView(TABLE, REGISTERS, 1, 32);
     expect(view.cycles).toEqual([3, 4, 5, 6]);
     expect(view.current).toBe(6);
     const stages = view.rows.map((row) => row.cells.map((entry) => entry?.stage ?? null));
@@ -62,7 +62,7 @@ describe('tableView', () => {
   });
 
   it('marca retenidas, vaciadas, excepciones, adelantamientos y el ciclo en curso', () => {
-    const view = tableView(TABLE, REGISTERS, 1);
+    const view = tableView(TABLE, REGISTERS, 1, 32);
     const add = view.rows[1]?.cells ?? [];
     expect(add[0]?.state).toBe('stalled');
     expect(add[0]?.description).toBe('ID en el ciclo 3, retenida');
@@ -84,7 +84,7 @@ describe('tableView', () => {
       last_cycle: 1,
       rows: [
         {
-          pc: 12,
+          pc: 12n,
           text: 'jalr zero, 0(ra)',
           line: 4,
           cells: [
@@ -96,7 +96,7 @@ describe('tableView', () => {
         },
       ],
     };
-    const only = tableView(table, REGISTERS, 2).rows[0]?.cells[0];
+    const only = tableView(table, REGISTERS, 2, 32).rows[0]?.cells[0];
     expect(only?.lane).toBe(0);
     expect(only?.bypasses).toEqual(['←M1']);
     expect(only?.description).toBe(
@@ -106,7 +106,7 @@ describe('tableView', () => {
   });
 
   it('sin ciclos no hay columnas', () => {
-    const view = tableView({ first_cycle: 0, last_cycle: 0, rows: [] }, REGISTERS, 1);
+    const view = tableView({ first_cycle: 0, last_cycle: 0, rows: [] }, REGISTERS, 1, 32);
     expect(view.cycles).toEqual([]);
     expect(describeTable(view)).toBe('Todavía no ha pasado ningún ciclo.');
   });
@@ -114,7 +114,7 @@ describe('tableView', () => {
 
 describe('describeTable', () => {
   it('resume la ventana', () => {
-    expect(describeTable(tableView(TABLE, REGISTERS, 1))).toBe(
+    expect(describeTable(tableView(TABLE, REGISTERS, 1, 32))).toBe(
       'Ciclos 3 a 6: 3 instrucciones · 1 ciclo retenido · 1 vaciada · 2 operandos adelantados',
     );
   });

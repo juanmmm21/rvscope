@@ -7,6 +7,7 @@ import {
   memoryRows,
   pageFor,
   parseAddress,
+  physicalAddress,
   regionAt,
   type AddressContext,
 } from './memory';
@@ -24,7 +25,7 @@ const regions = [
 
 function slot(access: DataAccess | null, state: Slot['state'] = 'active'): Slot {
   return {
-    pc: 0,
+    pc: 0n,
     word: 0x13,
     text: 'nop',
     length: 4,
@@ -49,7 +50,7 @@ function snapshot(stages: StageSnapshot[]): Snapshot {
     model: 'single',
     isa: 'rv32im',
     status: 'ready',
-    pc: 0,
+    pc: 0n,
     registers: [],
     changed: [],
     stats: { cycles: 0, retired: 0, stalls: 0, flushed: 0, dual_issues: 0, cpi: null },
@@ -64,8 +65,8 @@ function snapshot(stages: StageSnapshot[]): Snapshot {
   };
 }
 
-const store: DataAccess = { kind: 'store', address: 0x7fffffec, width: 'word', value: 6 };
-const loadByte: DataAccess = { kind: 'load', address: 0x10000003, width: 'byte', value: 0 };
+const store: DataAccess = { kind: 'store', address: 0x7fffffecn, width: 'word', value: 6n };
+const loadByte: DataAccess = { kind: 'load', address: 0x10000003n, width: 'byte', value: 0n };
 
 describe('lastDataAccesses', () => {
   it('toma el acceso de la única etapa del de un ciclo', () => {
@@ -83,9 +84,28 @@ describe('lastDataAccesses', () => {
   });
 
   it('ignora la búsqueda de instrucciones y las burbujas', () => {
-    const fetch: DataAccess = { kind: 'fetch', address: 0, width: 'word', value: 0x13 };
+    const fetch: DataAccess = { kind: 'fetch', address: 0n, width: 'word', value: 0x13n };
     const view = snapshot([{ stage: 'mem', name: 'MEM', lanes: [slot(fetch), null] }]);
     expect(lastDataAccesses(view)).toEqual([]);
+  });
+
+  it('en RV64 marca la dirección física y los 8 bytes de una doble palabra', () => {
+    const leds: DataAccess = {
+      kind: 'store',
+      address: 0xffffffff_ffff0000n,
+      width: 'double',
+      value: 0xffffffff_ffffffffn,
+    };
+    const view = snapshot([{ stage: 'single', name: 'Ciclo', lanes: [slot(leds)] }]);
+    expect(lastDataAccesses(view)).toEqual([{ kind: 'store', address: 0xffff0000, size: 8 }]);
+  });
+});
+
+describe('physicalAddress', () => {
+  it('se queda con los 32 bits bajos, sin redondear', () => {
+    expect(physicalAddress(0x10000000n)).toBe(0x10000000);
+    expect(physicalAddress(0xffffffff_ffff0010n)).toBe(0xffff0010);
+    expect(physicalAddress(0xffffffff_7ffffff0n)).toBe(0x7ffffff0);
   });
 });
 
@@ -165,9 +185,9 @@ describe('parseAddress', () => {
     { index: 2, name: 'x2', abi: 'sp', role: 'pila', saver: 'callee' },
     { index: 8, name: 'x8', abi: 's0', role: 'marco', saver: 'callee' },
   ];
-  const values: number[] = [];
-  values[2] = 0x7ffffff0;
-  values[8] = 0x10;
+  const values: bigint[] = [];
+  values[2] = 0x7ffffff0n;
+  values[8] = 0x10n;
   const context: AddressContext = {
     labels: [{ name: 'n', address: 0x10000000 }],
     registers,
