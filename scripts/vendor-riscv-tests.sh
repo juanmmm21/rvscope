@@ -52,11 +52,21 @@ move_code_data() {
   '
 }
 
+# En RV64, ld_st.S pasa de 4 KiB con sus `li` de 64 bits y sus `bne …, fail` ya no llegan a la
+# etiqueta. gas los convierte por su cuenta en un salto invertido más un `j`; rv-asm no cambia
+# lo escrito (un salto fuera de rango es un error para quien programa), así que se hace aquí.
+# Si upstream cambia la forma, el script falla.
+long_branches() {
+  sed -E 's/bne ([^,;]+), ([^,;]+), fail/beq \1, \2, 1f; j fail; 1:/g' |
+    awk '{ print } /j fail; 1:/ { found = 1 } END { if (!found) { print "ld_st.S: no hay saltos a fail" > "/dev/stderr"; exit 1 } }'
+}
+
 rm -rf "$out"
 mkdir -p "$out"
 cp "$upstream/LICENSE" "$out/LICENSE"
 
-for suite in rv32ui rv32um rv32uc; do
+for suite in rv32ui rv32um rv32uc rv64ui rv64um rv64uc; do
+  xlen="${suite:2:2}"
   mkdir -p "$out/$suite"
   for source in "$upstream/isa/$suite"/*.S; do
     name="$(basename "$source" .S)"
@@ -66,10 +76,11 @@ for suite in rv32ui rv32um rv32uc; do
     {
       echo "# riscv-tests $suite/$name.S (commit $commit), preprocesado por"
       echo "# scripts/vendor-riscv-tests.sh. Licencia BSD: ver LICENSE en esta carpeta."
-      cpp -x assembler-with-cpp -P -nostdinc -undef -D__riscv_xlen=32 \
+      cpp -x assembler-with-cpp -P -nostdinc -undef -D__riscv_xlen="$xlen" \
         -I "$env_dir" -I "$upstream/isa/macros/scalar" -I "$upstream/isa/$suite" \
         "$source" | sed -e 's/[[:space:]]*$//' -e '/^[[:space:]]*#/d' -e '/^$/d' | expand_rept |
-        if [[ "$suite" == rv32uc ]]; then move_code_data; else cat; fi
+        if [[ "$suite" == rv*uc ]]; then move_code_data; else cat; fi |
+        if [[ "$suite/$name" == rv64ui/ld_st ]]; then long_branches; else cat; fi
     } > "$out/$suite/$name.s"
   done
 done

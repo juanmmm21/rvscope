@@ -1,4 +1,5 @@
-//! Conformidad con los riscv-tests oficiales (rv32ui, rv32um y, con la extensión C, rv32uc).
+//! Conformidad con los riscv-tests oficiales: rv32ui, rv32um y, con la extensión C, rv32uc, y
+//! sus versiones de 64 bits rv64ui, rv64um y rv64uc.
 //!
 //! Los `.s` de `tests/riscv-tests` son los tests del repositorio oficial ya preprocesados por
 //! `scripts/vendor-riscv-tests.sh`, con un entorno propio que termina con la llamada al
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use rv_asm::{Layout, Program, assemble_with_isa};
 use rv_core::{ArchState, DualIssue, FiveStage, Hazards, Processor, Retired, SingleCycle, Trap};
-use rv_isa::Isa;
+use rv_isa::{Base, Isa};
 
 /// El entorno oficial sitúa el código en 0x80000000; `auipc.S` depende de que una dirección
 /// 10000 bytes por debajo del código siga siendo válida.
@@ -22,6 +23,21 @@ const LAYOUT: Layout = Layout {
     text_base: 0x8000_0000,
     data_base: 0x1000_0000,
 };
+
+/// En RV64 el mapa es la extensión de signo del de 32 bits (ADR 0007): 0x80000000 sería
+/// 0xFFFFFFFF80000000, a más de 2 GiB de los datos para `auipc`. El código va por debajo, con
+/// sitio de sobra para que `auipc.S` apunte 10000 bytes antes.
+const LAYOUT64: Layout = Layout {
+    text_base: 0x0040_0000,
+    data_base: 0x1000_0000,
+};
+
+fn layout(isa: Isa) -> Layout {
+    match isa.base {
+        Base::Rv32 => LAYOUT,
+        Base::Rv64 => LAYOUT64,
+    }
+}
 
 /// Ningún test pasa de unos pocos miles de ciclos; el tope solo evita colgarse.
 const MAX_CYCLES: u64 = 1_000_000;
@@ -66,7 +82,7 @@ struct Finished {
 /// Ejecuta un test en un modelo y devuelve cómo acaba, o por qué falló.
 fn run(path: &Path, isa: Isa, factory: Factory) -> Result<Finished, String> {
     let source = fs::read_to_string(path).unwrap();
-    let program = assemble_with_isa(&source, LAYOUT, isa).map_err(|errors| {
+    let program = assemble_with_isa(&source, layout(isa), isa).map_err(|errors| {
         let shown: Vec<String> = errors.iter().take(3).map(ToString::to_string).collect();
         format!("no ensambla: {}", shown.join(" | "))
     })?;
@@ -155,6 +171,31 @@ fn rv32uc() {
             .any(|retired| retired.compressed.is_none() && retired.pc % 4096 == 4094),
         "ninguna instrucción de 4 bytes cruza una página"
     );
+}
+
+#[test]
+fn rv64ui() {
+    // Los 54 oficiales menos fence_i y ma_data, como en RV32.
+    check_suite("rv64ui", Isa::RV64IM, 52);
+}
+
+#[test]
+fn rv64um() {
+    check_suite("rv64um", Isa::RV64IM, 13);
+}
+
+#[test]
+fn rv64uc() {
+    check_suite("rv64uc", Isa::RV64IMC, 1);
+    let path = &sources("rv64uc")[0];
+    let finished = run(path, Isa::RV64IMC, MODELS[0].1).unwrap();
+    let rv64_only = finished
+        .retired
+        .iter()
+        .filter_map(|retired| retired.compressed)
+        .filter(|compressed| compressed.spec().bases == rv_isa::CBases::Rv64Only)
+        .count();
+    assert!(rv64_only >= 5, "solo {rv64_only} comprimidas de RV64");
 }
 
 #[test]
