@@ -194,7 +194,11 @@ fn li_picks_the_shortest_sequence() {
 fn every_pseudo_instruction_example_assembles() {
     for pseudo in &PSEUDO_INSTRUCTIONS {
         let source = format!("{}\nlabel: nop\n", pseudo.example);
-        let program = ok(&source);
+        let isa = match pseudo.base {
+            Base::Rv32 => Isa::default(),
+            Base::Rv64 => Isa::RV64IM,
+        };
+        let program = ok_in(&source, isa);
         let first = &program.listing[0];
         assert_eq!(first.pseudo, Some(pseudo.name), "{}", pseudo.example);
     }

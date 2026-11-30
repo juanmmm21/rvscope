@@ -1,6 +1,6 @@
 //! Traducción de una sentencia (instrucción real o pseudoinstrucción) a instrucciones reales.
 
-use rv_isa::{Instruction, Mnemonic, Operands, PSEUDO_INSTRUCTIONS, Reg, find};
+use rv_isa::{Base, Instruction, Mnemonic, Operands, PSEUDO_INSTRUCTIONS, Reg, find, find_pseudo};
 
 use crate::error::{LineError, LineResult, Span};
 use crate::eval::{Context, hi20, lo12, wrap32};
@@ -33,11 +33,62 @@ fn usage(name: &str) -> String {
     forms.join("  o  ")
 }
 
-fn is_pseudo(name: &str) -> Option<&'static str> {
-    PSEUDO_INSTRUCTIONS
-        .iter()
-        .find(|pseudo| pseudo.name == name)
-        .map(|pseudo| pseudo.name)
+fn is_pseudo(name: &str, base: Base) -> Option<&'static str> {
+    find_pseudo(name, base).map(|pseudo| pseudo.name)
+}
+
+/// Los 12 bits bajos de `value` con signo.
+fn low12(value: i64) -> i64 {
+    ((value & 0xfff) ^ 0x800) - 0x800
+}
+
+/// Instrucciones de `li`: el mnemónico y su inmediato. La primera lee x0 (o es un `lui`); las
+/// demás, el propio `rd`. Es la secuencia de gas y LLVM: si el valor cabe en 32 bits con signo,
+/// `addi` o `lui` + `addi` (`addiw` en RV64, porque `lui` extiende el signo y la suma tiene que
+/// quedarse en 32 bits: con `addi`, 0x7FFFFFFF saldría negativo); si no, se carga la parte alta
+/// sin los ceros del final, se desplaza a su sitio con `slli` y se suman los 12 bits bajos.
+fn load_immediate(value: i64, base: Base, steps: &mut Vec<(Mnemonic, i32)>) {
+    if let Ok(small) = i32::try_from(value) {
+        if (-2048..=2047).contains(&small) {
+            steps.push((Mnemonic::Addi, small));
+            return;
+        }
+        let bits = small as u32;
+        steps.push((Mnemonic::Lui, (hi20(bits) << 12) as i32));
+        let low = lo12(bits);
+        if low != 0 {
+            let add = match base {
+                Base::Rv32 => Mnemonic::Addi,
+                Base::Rv64 => Mnemonic::Addiw,
+            };
+            steps.push((add, low));
+        }
+        return;
+    }
+    let low = low12(value);
+    // Sin los 12 bits bajos quedan al menos 12 ceros al final; quitarlos todos deja la parte
+    // alta más corta posible. Con `wrapping_sub`, i64::MAX da i64::MIN y la cuenta sigue valiendo
+    // porque todo es aritmética módulo 2^64, igual que en el procesador.
+    let rest = value.wrapping_sub(low);
+    let shift = rest.trailing_zeros();
+    load_immediate(rest >> shift, base, steps);
+    steps.push((Mnemonic::Slli, shift as i32));
+    if low != 0 {
+        steps.push((Mnemonic::Addi, low as i32));
+    }
+}
+
+/// Valor que `li` tiene que dejar en el registro, según la base.
+fn li_value(value: i64, base: Base, span: Span) -> LineResult<i64> {
+    match base {
+        // En RV32, 0xFFFFFFFF y -1 son el mismo registro: se admite cualquiera de las dos formas.
+        Base::Rv32 if (i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&value) => {
+            Ok(i64::from(wrap32(value) as i32))
+        }
+        Base::Rv32 => Err(LineError::new(span, format!("{value} no cabe en 32 bits"))),
+        // El evaluador ya lee en complemento a dos los literales de 64 bits que no caben en i64.
+        Base::Rv64 => Ok(value),
+    }
 }
 
 fn reg(operand: &Operand) -> LineResult<Reg> {
@@ -134,6 +185,20 @@ impl<'a> Builder<'a> {
         )?;
         let delta = target.wrapping_sub(self.current_pc());
         let span = target_operand.span;
+        // En RV32 la suma da la vuelta a los 32 bits y cualquier dirección vale. En RV64, `auipc`
+        // extiende el signo: solo llega a ±2 GiB del pc.
+        if self.context.base == Base::Rv64 {
+            let wanted = i64::from(target) - i64::from(self.current_pc());
+            let reached = i64::from((hi20(delta) << 12) as i32) + i64::from(lo12(delta));
+            if reached != wanted {
+                return Err(LineError::new(
+                    span,
+                    format!(
+                        "la dirección 0x{target:08x} queda a más de 2 GiB del pc: auipc no llega"
+                    ),
+                ));
+            }
+        }
         self.emit(
             Mnemonic::Auipc,
             auipc_rd,
@@ -324,29 +389,12 @@ impl<'a> Builder<'a> {
                 let ops = self.arity(2)?;
                 let rd = reg(&ops[0])?;
                 let value = self.context.constant(expr(&ops[1])?)?;
-                if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&value) {
-                    return Err(LineError::new(
-                        ops[1].span,
-                        format!("{value} no cabe en 32 bits"),
-                    ));
-                }
-                let bits = wrap32(value);
-                let small = bits as i32;
-                if (-2048..=2047).contains(&small) {
-                    self.emit(M::Addi, rd, Reg::ZERO, Reg::ZERO, small, ops[1].span);
-                } else {
-                    self.emit(
-                        M::Lui,
-                        rd,
-                        Reg::ZERO,
-                        Reg::ZERO,
-                        (hi20(bits) << 12) as i32,
-                        ops[1].span,
-                    );
-                    let low = lo12(bits);
-                    if low != 0 {
-                        self.emit(M::Addi, rd, rd, Reg::ZERO, low, ops[1].span);
-                    }
+                let value = li_value(value, self.context.base, ops[1].span)?;
+                let mut steps = Vec::new();
+                load_immediate(value, self.context.base, &mut steps);
+                for (index, (mnemonic, imm)) in steps.into_iter().enumerate() {
+                    let source = if index == 0 { Reg::ZERO } else { rd };
+                    self.emit(mnemonic, rd, source, Reg::ZERO, imm, ops[1].span);
                 }
             }
             "la" | "lla" => {
@@ -354,7 +402,7 @@ impl<'a> Builder<'a> {
                 let rd = reg(&ops[0])?;
                 self.pc_relative(&ops[1], rd, M::Addi, rd, Reg::ZERO)?;
             }
-            "mv" | "not" | "neg" | "seqz" | "snez" | "sltz" | "sgtz" => {
+            "mv" | "not" | "neg" | "seqz" | "snez" | "sltz" | "sgtz" | "sext.w" | "negw" => {
                 let ops = self.arity(2)?;
                 let (rd, rs) = (reg(&ops[0])?, reg(&ops[1])?);
                 let z = Reg::ZERO;
@@ -365,6 +413,8 @@ impl<'a> Builder<'a> {
                     "seqz" => (M::Sltiu, rs, z, 1),
                     "snez" => (M::Sltu, z, rs, 0),
                     "sltz" => (M::Slt, rs, z, 0),
+                    "sext.w" => (M::Addiw, rs, z, 0),
+                    "negw" => (M::Subw, z, rs, 0),
                     _ => (M::Slt, z, rs, 0),
                 };
                 self.emit(mnemonic, rd, rs1, rs2, imm, span);
@@ -451,6 +501,10 @@ fn immediate_form(mnemonic: Mnemonic) -> Option<Mnemonic> {
         M::Sll => M::Slli,
         M::Srl => M::Srli,
         M::Sra => M::Srai,
+        M::Addw => M::Addiw,
+        M::Sllw => M::Slliw,
+        M::Srlw => M::Srliw,
+        M::Sraw => M::Sraiw,
         _ => return None,
     })
 }
@@ -501,14 +555,14 @@ pub fn expand(statement: &Statement, pc: u32, context: &Context<'_>) -> LineResu
     if let Some(spec) = find(name) {
         let pseudo = match builder.real(spec.mnemonic)? {
             Form::Real => None,
-            Form::Pseudo => is_pseudo(name),
+            Form::Pseudo => is_pseudo(name, context.base),
         };
         return Ok(Expansion {
             emitted: builder.emitted,
             pseudo,
         });
     }
-    if let Some(pseudo) = is_pseudo(name) {
+    if let Some(pseudo) = is_pseudo(name, context.base) {
         builder.pseudo(pseudo)?;
         return Ok(Expansion {
             emitted: builder.emitted,
@@ -518,7 +572,7 @@ pub fn expand(statement: &Statement, pc: u32, context: &Context<'_>) -> LineResu
     let hint = if name == "fence.i" || name.starts_with("csr") {
         " (esa extensión no está admitida)"
     } else if name.starts_with("c.") {
-        " (de la extensión C solo están las comprimidas de enteros de RV32C)"
+        " (de la extensión C solo están las comprimidas de enteros de RV32C y RV64C)"
     } else {
         ""
     };

@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use rv_isa::Base;
+
 use crate::error::{LineError, LineResult, Span};
 use crate::parser::{BinaryOp, Expr, LocalRef, Modifier};
 
@@ -31,6 +33,8 @@ pub struct Context<'a> {
     pub pass: Pass,
     /// Dirección de la sentencia que se evalúa.
     pub here: u32,
+    /// Base de la ISA: decide, por ejemplo, cuántos bits admite `li`.
+    pub base: Base,
 }
 
 /// `%hi`: parte alta que, sumada a `%lo` con signo, reconstruye el valor.

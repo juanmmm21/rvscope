@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use rv_isa::{Base, CompressedSpec, Isa, Reg, find, find_compressed};
+use rv_isa::{Base, CompressedSpec, Isa, Reg, find, find_compressed, find_pseudo};
 
 use crate::compress::{C_NOP, expand_compressed};
 use crate::error::{AsmError, LineError, LineResult, Span};
@@ -209,6 +209,7 @@ impl Assembler {
             symbols: &self.symbols,
             pass,
             here: self.current_address(),
+            base: self.isa.base,
         }
     }
 
@@ -330,6 +331,19 @@ impl Assembler {
                 });
             }
             return Ok(());
+        }
+        if find(&statement.name).is_none()
+            && find_pseudo(&statement.name, self.isa.base).is_none()
+            && find_pseudo(&statement.name, Base::Rv64).is_some()
+        {
+            self.reserve_failed(line, &statement);
+            return Err(LineError::new(
+                statement.name_span,
+                format!(
+                    "«{}» es una pseudoinstrucción de RV64 y la ISA es {}",
+                    statement.name, self.isa
+                ),
+            ));
         }
         if let Some(spec) = find(&statement.name).filter(|spec| !spec.available_in(self.isa.base)) {
             self.reserve_failed(line, &statement);
