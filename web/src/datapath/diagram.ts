@@ -1,8 +1,10 @@
-import { hexWord } from '../inspect/format';
+import { hexCode, hexWord } from '../inspect/format';
 import { ALU_OUTLINE, BOXES, MUXES, VIEW_BOX, WIRES, WIRE_LABELS } from './layout';
 import { MUX_IDS, WIRE_IDS, type MuxId, type SingleCycleState, type WireId } from './single';
 import {
+  EXPANSION_FONT_SIZE,
   box,
+  fitText,
   mux,
   points,
   selectInput,
@@ -20,7 +22,9 @@ import {
 
 export interface DatapathParts {
   readonly pc: SVGTextElement;
+  readonly adder: SVGTextElement;
   readonly word: SVGTextElement;
+  readonly expansion: SVGTextElement;
   readonly instruction: SVGTextElement;
   readonly signals: readonly [SVGTextElement, SVGTextElement];
   readonly trap: SVGTextElement;
@@ -61,7 +65,7 @@ export class SingleCycleDiagram {
     const units = svg('g', { class: 'dp-units' }, root);
     const pc = box(units, BOXES.pc, 'PC');
     const adder = box(units, BOXES.adder, '');
-    text(adder, BOXES.adder.x + 28, BOXES.adder.y + 30, 'dp-symbol', 'middle', '+4');
+    const step = text(adder, BOXES.adder.x + 28, BOXES.adder.y + 30, 'dp-symbol', 'middle', '+4');
     const instructions = box(units, BOXES.instructions, 'Mem. instrucciones');
     const control = box(units, BOXES.control, 'Control');
     const registers = box(units, BOXES.registers, 'Registros');
@@ -83,7 +87,14 @@ export class SingleCycleDiagram {
     const d = BOXES.data;
     this.#parts = {
       pc: text(pc, BOXES.pc.x + 43, BOXES.pc.y + 36, 'dp-value'),
+      adder: step,
       word: text(instructions, BOXES.instructions.x + 58, BOXES.instructions.y + 60, 'dp-value'),
+      expansion: text(
+        instructions,
+        BOXES.instructions.x + 58,
+        BOXES.instructions.y + 80,
+        'dp-port dp-expansion',
+      ),
       instruction: text(control, c.x + 10, c.y + 40, 'dp-instruction', 'start'),
       signals: [
         text(control, c.x + 10, c.y + 60, 'dp-port', 'start'),
@@ -118,7 +129,14 @@ export class SingleCycleDiagram {
 
     const parts = this.#parts;
     parts.pc.textContent = state.pc === null ? '' : hexWord(state.pc);
-    parts.word.textContent = state.word === null ? '' : hexWord(state.word);
+    parts.adder.textContent = `+${String(state.length)}`;
+    parts.word.textContent = state.word === null ? '' : `0x${hexCode(state.word, state.length)}`;
+    fitText(
+      parts.expansion,
+      state.expansion === null ? '' : `= ${state.expansion}`,
+      BOXES.instructions.width - 10,
+      EXPANSION_FONT_SIZE,
+    );
     parts.instruction.textContent = state.text ?? '';
     const [first, second] = splitSignals(state.signals);
     parts.signals[0].textContent = first;

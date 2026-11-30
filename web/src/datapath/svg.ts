@@ -57,6 +57,30 @@ export function text(
   return node;
 }
 
+// Tamaño de `.dp-port`, en el que va la expansión de una comprimida.
+export const EXPANSION_FONT_SIZE = 9.5;
+
+// Ancho aproximado de un carácter de Geist Mono por cada px de tamaño de letra.
+const MONO_ADVANCE = 0.6;
+
+// Pone `content` y, si en mono no cabe en `maxWidth`, lo estrecha con `textLength` en vez de
+// dejar que se salga de su caja (la expansión de una comprimida puede ser larga).
+export function fitText(
+  node: SVGTextElement,
+  content: string,
+  maxWidth: number,
+  fontSize: number,
+): void {
+  node.textContent = content;
+  if (content.length * fontSize * MONO_ADVANCE > maxWidth) {
+    node.setAttribute('textLength', String(maxWidth));
+    node.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+  } else {
+    node.removeAttribute('textLength');
+    node.removeAttribute('lengthAdjust');
+  }
+}
+
 export function box(parent: SVGElement, shape: Box, title: string): SVGGElement {
   const group = svg('g', { class: 'dp-unit' }, parent);
   svg('rect', { x: shape.x, y: shape.y, width: shape.width, height: shape.height, rx: 2 }, group);

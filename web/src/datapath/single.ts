@@ -7,7 +7,7 @@ import type { AluWires, Control, RegisterInfo, Slot, Snapshot } from '../core';
 export const WIRE_IDS = [
   'next_pc',
   'pc',
-  'pc_plus_4',
+  'fallthrough',
   'instruction',
   'rs1_index',
   'rs2_index',
@@ -57,7 +57,11 @@ export interface SingleCycleState {
   readonly decoded: boolean;
   readonly pc: number | null;
   readonly word: number | null;
+  // Bytes buscados: lo que suma el sumador y las cifras de `word` (4 en una comprimida).
+  readonly length: 2 | 4;
   readonly text: string | null;
+  // En una comprimida, la instrucción de 32 bits que se ejecuta.
+  readonly expansion: string | null;
   readonly signals: readonly string[];
   readonly registers: {
     readonly rs1: string | null;
@@ -162,7 +166,9 @@ export function singleCycleState(
   const base = {
     pc: slot?.pc ?? null,
     word: slot?.word ?? null,
+    length: slot?.length ?? 4,
     text: slot?.text ?? null,
+    expansion: slot?.expansion ?? null,
     trap: slot?.trap ?? null,
   };
   if (slot === null || control === null || wires === null) {
@@ -196,7 +202,7 @@ export function singleCycleState(
   const state: Record<WireId, WireState> = {
     next_pc: wireState(executed, slot.next_pc),
     pc: wireState(true),
-    pc_plus_4: wireState(true, wires.pc_plus_4),
+    fallthrough: wireState(true, wires.fallthrough),
     instruction: wireState(true),
     rs1_index: wireState(control.reads_rs1),
     rs2_index: wireState(control.reads_rs2),

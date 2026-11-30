@@ -141,7 +141,7 @@ const COMMON_WIRES: Partial<Readonly<Record<PipelineWireId, Paths>>> = {
       [280, 182],
     ],
   ],
-  if_pc_plus_4: [
+  if_fallthrough: [
     [
       [210, 118],
       [280, 118],
@@ -169,7 +169,7 @@ const COMMON_WIRES: Partial<Readonly<Record<PipelineWireId, Paths>>> = {
       [540, 182],
     ],
   ],
-  id_pc_plus_4: [
+  id_fallthrough: [
     [
       [292, 118],
       [300, 118],
@@ -233,7 +233,7 @@ const COMMON_WIRES: Partial<Readonly<Record<PipelineWireId, Paths>>> = {
       [540, 440],
     ],
   ],
-  ex_pc_plus_4: [
+  ex_fallthrough: [
     [
       [552, 96],
       [870, 96],
@@ -321,7 +321,7 @@ const COMMON_WIRES: Partial<Readonly<Record<PipelineWireId, Paths>>> = {
       [870, 440],
     ],
   ],
-  mem_pc_plus_4: [
+  mem_fallthrough: [
     [
       [882, 96],
       [1080, 96],
@@ -516,7 +516,7 @@ const DIRECT_WIRES: Partial<Readonly<Record<PipelineWireId, Paths>>> = {
 const COMMON_LABELS: Partial<Readonly<Record<PipelineWireId, LabelSpot>>> = {
   next_pc: { x: 22, y: 320, anchor: 'start' },
   // Debajo del cable y pegada a IF/ID: encima la pisaba el tramo que sube hacia el multiplexor del PC.
-  if_pc_plus_4: { x: 274, y: 133, anchor: 'end' },
+  if_fallthrough: { x: 274, y: 133, anchor: 'end' },
   id_rs1: { x: 458, y: 209, anchor: 'start' },
   id_rs2: { x: 458, y: 299, anchor: 'start' },
   id_immediate: { x: 458, y: 398, anchor: 'start' },

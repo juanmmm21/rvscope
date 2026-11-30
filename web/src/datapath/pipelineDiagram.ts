@@ -1,4 +1,4 @@
-import { hexWord } from '../inspect/format';
+import { hexCode, hexWord } from '../inspect/format';
 import {
   PIPELINE_MUX_IDS,
   PIPELINE_STAGES,
@@ -24,7 +24,9 @@ import {
   pipelineLayout,
 } from './pipelineLayout';
 import {
+  EXPANSION_FONT_SIZE,
   box,
+  fitText,
   mux,
   points,
   selectInput,
@@ -49,7 +51,9 @@ interface StageHeader {
 
 interface PipelineParts {
   readonly pc: SVGTextElement;
+  readonly adder: SVGTextElement;
   readonly word: SVGTextElement;
+  readonly expansion: SVGTextElement;
   readonly decoding: SVGTextElement;
   readonly signals: readonly [SVGTextElement, SVGTextElement];
   readonly ports: Readonly<Record<'rs1' | 'rs2' | 'rd', SVGTextElement>>;
@@ -140,7 +144,14 @@ export class PipelineDiagram {
     const b = PIPELINE_BOXES;
     const pc = box(units, b.pc, 'PC');
     const adder = box(units, b.adder, '');
-    text(adder, b.adder.x + b.adder.width / 2, b.adder.y + 29, 'dp-symbol', 'middle', '+4');
+    const step = text(
+      adder,
+      b.adder.x + b.adder.width / 2,
+      b.adder.y + 29,
+      'dp-symbol',
+      'middle',
+      '+4',
+    );
     const instructions = box(units, b.instructions, 'Mem. instr.');
     const control = box(units, b.control, 'Control');
     const registers = box(units, b.registers, 'Registros');
@@ -161,11 +172,18 @@ export class PipelineDiagram {
     const d = b.data;
     this.#parts = {
       pc: text(pc, b.pc.x + b.pc.width / 2, b.pc.y + 36, 'dp-value'),
+      adder: step,
       word: text(
         instructions,
         b.instructions.x + b.instructions.width / 2,
         b.instructions.y + 60,
         'dp-value',
+      ),
+      expansion: text(
+        instructions,
+        b.instructions.x + b.instructions.width / 2,
+        b.instructions.y + 80,
+        'dp-port dp-expansion',
       ),
       decoding: text(control, c.x + 10, c.y + 32, 'dp-instruction', 'start'),
       signals: [
@@ -227,7 +245,14 @@ export class PipelineDiagram {
 
     const parts = this.#parts;
     parts.pc.textContent = state.pc === null ? '' : hexWord(state.pc);
-    parts.word.textContent = state.word === null ? '' : hexWord(state.word);
+    parts.adder.textContent = `+${String(state.length)}`;
+    parts.word.textContent = state.word === null ? '' : `0x${hexCode(state.word, state.length)}`;
+    fitText(
+      parts.expansion,
+      state.expansion === null ? '' : `= ${state.expansion}`,
+      PIPELINE_BOXES.instructions.width - 10,
+      EXPANSION_FONT_SIZE,
+    );
     parts.decoding.textContent = state.decoding ?? '';
     const [first, second] = splitSignals(state.signals);
     parts.signals[0].textContent = first;

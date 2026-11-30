@@ -57,6 +57,8 @@ function slot(overrides: Partial<Slot>): Slot {
     pc: 0x0,
     word: 0x13,
     text: 'nop',
+    length: 4,
+    expansion: null,
     line: 1,
     state: 'active',
     control: null,
@@ -75,7 +77,8 @@ function slot(overrides: Partial<Slot>): Slot {
 
 function wires(pc: number, overrides: Partial<Wires> = {}): Wires {
   return {
-    pc_plus_4: pc + 4,
+    length: 4,
+    fallthrough: pc + 4,
     immediate: null,
     alu: null,
     target: null,
@@ -90,6 +93,7 @@ function snapshot(slots: Partial<Record<PipelineStage, Slot | null>>, cycle = 6)
     .map((stage) => ({ stage, name: stage.toUpperCase(), lanes: [slots[stage] ?? null] }));
   return {
     model: '5-etapas-forwarding',
+    isa: 'rv32im',
     status: 'ready',
     pc: 0,
     registers: [],
@@ -191,7 +195,7 @@ describe('pipelineState', () => {
     }
     // El destino de `jalr` sale de la ALU pero no sigue hacia MEM; sí el enlace pc + 4.
     expect(state.wires.ex_alu_out.active).toBe(false);
-    expect(state.wires.ex_pc_plus_4.active).toBe(true);
+    expect(state.wires.ex_fallthrough.active).toBe(true);
     expect(state.wires.ex_rd.active).toBe(true);
     // Adelantado desde EX/MEM: el cable de ID/EX no se usa.
     expect(state.muxes.forward_a).toBe(1);
@@ -213,6 +217,27 @@ describe('pipelineState', () => {
     expect(state.registers.rd).toBe('a0');
     expect(state.written).toBe(6);
     expect(state.alu).toEqual({ label: 'ADD', out: 24 });
+  });
+
+  it('con una comprimida en IF el sumador suma 2', () => {
+    const state = pipelineState(
+      snapshot({
+        if: slot({
+          pc: 0x0a,
+          word: 0x4515,
+          length: 2,
+          text: 'c.li a0, 5',
+          expansion: 'addi a0, zero, 5',
+          wires: wires(0x0a, { length: 2, fallthrough: 0x0c }),
+        }),
+        id: null,
+      }),
+      REGISTERS,
+    );
+    expect([state.length, state.word, state.expansion]).toEqual([2, 0x4515, 'addi a0, zero, 5']);
+    expect(state.wires.if_fallthrough).toEqual({ active: true, value: 0x0c });
+    expect(state.wires.next_pc).toEqual({ active: true, value: 0x0c });
+    expect(pipelineState(null, REGISTERS)).toMatchObject({ length: 4, expansion: null });
   });
 
   it('cuenta el ciclo con palabras', () => {
@@ -392,6 +417,7 @@ function dualSnapshot(
   return {
     ...base,
     model: '2-vias',
+    isa: 'rv32im',
     stages: (['if', 'id', 'ex', 'mem', 'wb'] as const).map((stage) => ({
       stage,
       name: stage.toUpperCase(),
@@ -457,7 +483,7 @@ describe('pipelineState con dos vías', () => {
   it('el PC lo escribe solo la vía de la última instrucción buscada', () => {
     expect(old.muxes.pc).toBeNull();
     expect(old.wires.next_pc.active).toBe(false);
-    expect(old.wires.if_pc_plus_4).toEqual({ active: true, value: 0x1c });
+    expect(old.wires.if_fallthrough).toEqual({ active: true, value: 0x1c });
     expect(young.muxes.pc).toBe(0);
     expect(young.wires.next_pc).toEqual({ active: true, value: 0x20 });
   });

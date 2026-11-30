@@ -89,7 +89,7 @@ export const WIRES: Readonly<Record<WireId, readonly (readonly Point[])[]>> = {
       [190, 75],
     ],
   ],
-  pc_plus_4: [
+  fallthrough: [
     [
       [246, 75],
       [262, 75],
@@ -271,7 +271,7 @@ export const WIRES: Readonly<Record<WireId, readonly (readonly Point[])[]>> = {
 // Dónde va el valor de los cables que llevan rótulo.
 export const WIRE_LABELS: Partial<Readonly<Record<WireId, LabelSpot>>> = {
   next_pc: { x: 22, y: 300, anchor: 'start' },
-  pc_plus_4: { x: 140, y: 27, anchor: 'middle' },
+  fallthrough: { x: 140, y: 27, anchor: 'middle' },
   rs1: { x: 488, y: 184, anchor: 'start' },
   rs2: { x: 488, y: 266, anchor: 'start' },
   store_data: { x: 488, y: 266, anchor: 'start' },

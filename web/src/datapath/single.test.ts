@@ -43,6 +43,8 @@ function slot(overrides: Partial<Slot>): Slot {
     pc: 0x40,
     word: 0x13,
     text: 'nop',
+    length: 4,
+    expansion: null,
     line: 1,
     state: 'active',
     control: null,
@@ -61,7 +63,8 @@ function slot(overrides: Partial<Slot>): Slot {
 
 function wires(overrides: Partial<Wires>): Wires {
   return {
-    pc_plus_4: 0x44,
+    length: 4,
+    fallthrough: 0x44,
     immediate: null,
     alu: null,
     target: null,
@@ -94,12 +97,36 @@ const ADDI = slot({
 });
 
 describe('singleCycleState', () => {
+  it('una comprimida suma 2 y enseña su media palabra y su expansión', () => {
+    const state = singleCycleState(
+      {
+        ...ADDI,
+        word: 0x15fd,
+        length: 2,
+        text: 'c.addi a1, -1',
+        expansion: 'addi a1, a1, -1',
+        next_pc: 0x42,
+        wires: { ...(ADDI.wires as Wires), length: 2, fallthrough: 0x42 },
+      },
+      REGISTERS,
+    );
+    expect([state.length, state.word, state.text, state.expansion]).toEqual([
+      2,
+      0x15fd,
+      'c.addi a1, -1',
+      'addi a1, a1, -1',
+    ]);
+    expect(state.wires.fallthrough.value).toBe(0x42);
+    expect(singleCycleState(ADDI, REGISTERS)).toMatchObject({ length: 4, expansion: null });
+    expect(singleCycleState(null, REGISTERS)).toMatchObject({ length: 4, expansion: null });
+  });
+
   it('enciende solo el camino de una operación con inmediato', () => {
     const state = singleCycleState(ADDI, REGISTERS);
     expect(active(state)).toEqual([
       'next_pc',
       'pc',
-      'pc_plus_4',
+      'fallthrough',
       'instruction',
       'rs1_index',
       'rd_index',

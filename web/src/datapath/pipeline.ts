@@ -20,12 +20,12 @@ export const PIPELINE_WIRE_IDS = [
   // IF
   'next_pc',
   'if_pc',
-  'if_pc_plus_4',
+  'if_fallthrough',
   'if_sequential',
   'if_instruction',
   // ID
   'id_pc',
-  'id_pc_plus_4',
+  'id_fallthrough',
   'id_instruction',
   'id_rs1_index',
   'id_rs2_index',
@@ -35,7 +35,7 @@ export const PIPELINE_WIRE_IDS = [
   'id_immediate',
   'id_rd',
   // EX
-  'ex_pc_plus_4',
+  'ex_fallthrough',
   'ex_rs1',
   'ex_rs2',
   'forward_mem_a',
@@ -57,7 +57,7 @@ export const PIPELINE_WIRE_IDS = [
   'ex_alu_to_pc',
   'ex_rd',
   // MEM
-  'mem_pc_plus_4',
+  'mem_fallthrough',
   'mem_address',
   'mem_store_data',
   'mem_alu_result',
@@ -117,6 +117,9 @@ export interface PipelineState {
   // IF
   readonly pc: number | null;
   readonly word: number | null;
+  // Bytes buscados (lo que suma el sumador) y, en una comprimida, su expansión.
+  readonly length: 2 | 4;
+  readonly expansion: string | null;
   // ID
   readonly decoding: string | null;
   readonly signals: readonly string[];
@@ -224,9 +227,9 @@ export function pipelineState(
   const written = writeBack?.register_write ?? null;
   const wbSource = written === null ? null : (wbControl?.write_source ?? null);
 
-  // El siguiente PC viene del salto que se resuelve en EX o, si no, de `pc + 4` de la búsqueda;
-  // con IF retenida (o sin buscar) el PC no se escribe. Con dos vías solo lo escribe una: la
-  // del salto o la de la última instrucción buscada.
+  // El siguiente PC viene del salto que se resuelve en EX o, si no, del sumador de la búsqueda
+  // (`pc + 4`, o `pc + 2` tras una comprimida); con IF retenida (o sin buscar) el PC no se
+  // escribe. Con dos vías solo lo escribe una: la del salto o la de la última buscada.
   const redirect =
     exWires?.pc_source === 'target' || exWires?.pc_source === 'alu' ? exWires.pc_source : null;
   const sequential =
@@ -236,7 +239,7 @@ export function pipelineState(
     redirect !== null
       ? (execute?.next_pc ?? null)
       : sequential
-        ? (fetch.wires?.pc_plus_4 ?? null)
+        ? (fetch.wires?.fallthrough ?? null)
         : null;
 
   const idRs1 = decode?.rs1 ?? null;
@@ -259,12 +262,12 @@ export function pipelineState(
   const wires: Record<PipelineWireId, WireState> = {
     next_pc: wireState(pcInput !== null, nextPc),
     if_pc: wireState(fetch !== null),
-    if_pc_plus_4: wireState(fetch !== null, fetch?.wires?.pc_plus_4 ?? null),
+    if_fallthrough: wireState(fetch !== null, fetch?.wires?.fallthrough ?? null),
     if_sequential: wireState(sequential),
     if_instruction: wireState((fetch?.word ?? null) !== null),
 
     id_pc: wireState(decode !== null),
-    id_pc_plus_4: wireState(idControl?.write_source === 'link'),
+    id_fallthrough: wireState(idControl?.write_source === 'link'),
     id_instruction: wireState(decode !== null),
     id_rs1_index: wireState(idControl?.reads_rs1 ?? false),
     id_rs2_index: wireState(idControl?.reads_rs2 ?? false),
@@ -277,7 +280,7 @@ export function pipelineState(
     ),
     id_rd: wireState((idControl?.write_source ?? null) !== null),
 
-    ex_pc_plus_4: wireState(exLink),
+    ex_fallthrough: wireState(exLink),
     ex_rs1: wireState(rs1 !== null && rs1.bypass === null, rs1?.value ?? null),
     ex_rs2: wireState(rs2 !== null && rs2.bypass === null, rs2?.value ?? null),
     forward_mem_a: wireState(ownForward(sourceA, 'ExMem')),
@@ -307,7 +310,7 @@ export function pipelineState(
     ex_alu_to_pc: wireState(exWires?.pc_source === 'alu', execute?.next_pc ?? null),
     ex_rd: wireState((exControl?.write_source ?? null) !== null),
 
-    mem_pc_plus_4: wireState(memControl?.write_source === 'link'),
+    mem_fallthrough: wireState(memControl?.write_source === 'link'),
     mem_address: wireState(memAccess !== null, memAccess?.address ?? null),
     mem_store_data: wireState(memAccess?.kind === 'store', memAccess?.value ?? null),
     mem_alu_result: wireState(memControl?.write_source === 'alu', memory?.result ?? null),
@@ -340,6 +343,8 @@ export function pipelineState(
     muxes,
     pc: lanes.if?.slot?.pc ?? null,
     word: lanes.if?.slot?.word ?? null,
+    length: lanes.if?.slot?.length ?? 4,
+    expansion: lanes.if?.slot?.expansion ?? null,
     decoding: decode?.text ?? null,
     signals:
       idControl === null ? [] : controlSignals(idControl, null, idControl.write_source ?? null),
