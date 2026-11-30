@@ -50,7 +50,7 @@ async function draftContains(page: Page, text: string): Promise<void> {
 async function linkFor(page: Page): Promise<string> {
   await page.locator('#programs-open').click();
   const link = page.locator('#programs-link');
-  await expect(link).toHaveValue(/#code=[A-Za-z0-9_-]+$/);
+  await expect(link).toHaveValue(/#code=[A-Za-z0-9_-]+&isa=rv32im$/);
   const value = await link.inputValue();
   await page.locator('#programs-close').click();
   return value;
