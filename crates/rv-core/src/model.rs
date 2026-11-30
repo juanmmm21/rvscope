@@ -96,41 +96,45 @@ impl Model {
     /// Procesador de este modelo con el programa cargado.
     pub fn boot(self, program: &Program) -> Result<Machine, MapError> {
         Ok(match self {
-            Model::SingleCycle => Machine::SingleCycle(SingleCycle::new(program)?),
+            Model::SingleCycle => Machine::SingleCycle(Box::new(SingleCycle::new(program)?)),
             Model::FiveStageNoHazards => {
-                Machine::FiveStage(FiveStage::new(program, Hazards::Ignore)?)
+                Machine::FiveStage(Box::new(FiveStage::new(program, Hazards::Ignore)?))
             }
-            Model::FiveStageStalls => Machine::FiveStage(FiveStage::new(program, Hazards::Stall)?),
+            Model::FiveStageStalls => {
+                Machine::FiveStage(Box::new(FiveStage::new(program, Hazards::Stall)?))
+            }
             Model::FiveStageForwarding => {
-                Machine::FiveStage(FiveStage::new(program, Hazards::Forward)?)
+                Machine::FiveStage(Box::new(FiveStage::new(program, Hazards::Forward)?))
             }
-            Model::DualIssue => Machine::DualIssue(DualIssue::new(program)?),
+            Model::DualIssue => Machine::DualIssue(Box::new(DualIssue::new(program)?)),
         })
     }
 }
 
-/// Cualquiera de los modelos, con el mismo contrato `Processor`.
+/// Cualquiera de los modelos, con el mismo contrato `Processor`. Van en caja porque miden muy
+/// distinto: cada instrucción en vuelo lleva también su forma comprimida, y la doble emisión
+/// ocupa más del doble que el de un ciclo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Machine {
-    SingleCycle(SingleCycle),
-    FiveStage(FiveStage),
-    DualIssue(DualIssue),
+    SingleCycle(Box<SingleCycle>),
+    FiveStage(Box<FiveStage>),
+    DualIssue(Box<DualIssue>),
 }
 
 impl Machine {
     fn inner(&self) -> &dyn Processor {
         match self {
-            Machine::SingleCycle(cpu) => cpu,
-            Machine::FiveStage(cpu) => cpu,
-            Machine::DualIssue(cpu) => cpu,
+            Machine::SingleCycle(cpu) => cpu.as_ref(),
+            Machine::FiveStage(cpu) => cpu.as_ref(),
+            Machine::DualIssue(cpu) => cpu.as_ref(),
         }
     }
 
     fn inner_mut(&mut self) -> &mut dyn Processor {
         match self {
-            Machine::SingleCycle(cpu) => cpu,
-            Machine::FiveStage(cpu) => cpu,
-            Machine::DualIssue(cpu) => cpu,
+            Machine::SingleCycle(cpu) => cpu.as_mut(),
+            Machine::FiveStage(cpu) => cpu.as_mut(),
+            Machine::DualIssue(cpu) => cpu.as_mut(),
         }
     }
 
