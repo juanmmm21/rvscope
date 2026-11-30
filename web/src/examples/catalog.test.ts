@@ -13,6 +13,15 @@ describe('catálogo de ejemplos', () => {
     }
   });
 
+  it('solo el de comprimidas pide una ISA, la que tiene la extensión C', () => {
+    const catalog = buildCatalog(exampleFiles);
+    expect(
+      catalog.filter((example) => example.isa !== undefined).map((example) => example.id),
+    ).toEqual(['comprimidas']);
+    expect(findExample(catalog, 'comprimidas').isa).toBe('rv32imc');
+    expect(findExample(catalog, 'comprimidas').source).toContain('RV32IMC');
+  });
+
   it('abre por defecto un ejemplo que existe', () => {
     expect(findExample(buildCatalog(exampleFiles), DEFAULT_EXAMPLE).title).toBe('Funciones y pila');
   });

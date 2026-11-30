@@ -6,6 +6,9 @@ export interface ExampleInfo {
   readonly id: string;
   readonly title: string;
   readonly summary: string;
+  // ISA que necesita (id de `core.isas`); al cargarlo se elige. Sin ella vale la que haya, porque
+  // todo lo de RV32IM ensambla igual con C.
+  readonly isa?: string;
 }
 
 export interface Example extends ExampleInfo {
@@ -46,6 +49,13 @@ export const EXAMPLE_INFO: readonly ExampleInfo[] = [
     id: 'perifericos',
     title: 'Periféricos',
     summary: 'Los interruptores encienden los LEDs y dibujan barras en la pantalla.',
+  },
+  {
+    id: 'comprimidas',
+    title: 'Comprimidas',
+    summary:
+      'Una suma con instrucciones de 2 bytes y de 4 mezcladas. Al cargarlo se pasa a RV32IMC.',
+    isa: 'rv32imc',
   },
 ];
 

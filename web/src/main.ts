@@ -328,6 +328,10 @@ class Workbench {
       loaded: () => (this.#origin.kind === 'example' ? this.#origin.id : null),
       edited: () => this.#edited(),
       load: (example) => {
+        // La ISA antes que el código: el ejemplo de comprimidas no ensambla sin C.
+        if (example.isa !== undefined && example.isa !== this.#machine.isa) {
+          this.#selectIsa(example.isa);
+        }
         const { source, origin } = exampleDraft(example);
         this.#loadSource(source, origin);
       },
