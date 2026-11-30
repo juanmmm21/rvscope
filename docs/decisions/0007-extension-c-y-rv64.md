@@ -47,8 +47,14 @@ de un ciclo y pasan los riscv-tests de lo que admiten.
    que `lui t0, 0xFFFF0` siga apuntando a los periféricos y los ejemplos valgan sin cambios. Lo que
    caiga fuera de esos tramos es una excepción de acceso, igual que ahora.
 9. **Los valores de 64 bits cruzan a la web sin perder precisión.** Un `number` de JavaScript no
-   guarda 64 bits enteros; cómo se representan (BigInt o texto) se decide en su casilla, pero la
-   web nunca redondea un registro ni una dirección.
+   guarda 64 bits enteros, así que los valores de la máquina (registros, `pc`, direcciones del
+   programa, datos y cables) llegan como `bigint` en las dos bases: el núcleo los serializa como
+   `u128` (`rv_core::wide`), que `serde_wasm_bindgen` entrega siempre como `BigInt`. Se descartó el
+   texto hexadecimal porque obligaba a parsearlo para enseñar decimal o ASCII. Las direcciones
+   físicas del mapa (listado, etiquetas, memoria, caché) y los contadores siguen siendo `number`:
+   caben en 32 bits, y una dirección de RV64 con memoria detrás es la extensión de signo de una de
+   32, así que la web se queda con sus 32 bits bajos para situarla. La web nunca redondea un
+   registro ni una dirección.
 10. **Conformidad**: rv32uc con C; rv64ui, rv64um y rv64uc en RV64. Fuera, como ahora, `fence_i` y
     `ma_data`. El `rvc.S` oficial guarda sus datos dentro del código; el script de vendorizado los
     mueve a la sección de datos, porque en rvscope el código no se puede escribir.
