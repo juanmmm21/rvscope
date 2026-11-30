@@ -27,7 +27,7 @@ const USAGE: &str = "uso: rvscope <orden>
                         una carga) o 2-vias (doble emisión en orden: hasta dos
                         instrucciones independientes por ciclo)
       --isa <isa>       rv32im (por defecto) o rv32imc, que añade las instrucciones
-                        comprimidas de 16 bits (de momento solo con --cpu un-ciclo)
+                        comprimidas de 16 bits (en todos los modelos)
       --trace           muestra cada instrucción retirada y lo que cambia
       --max-cycles <n>  tope de ciclos (por defecto 10000000)
       --numeric         registros como x0..x31 en vez de sus nombres del ABI
@@ -153,14 +153,6 @@ fn parse_run_args<'a>(args: &[&'a str]) -> Result<(&'a str, RunOptions), String>
             extra => return Err(format!("sobra «{extra}»: run ejecuta un solo fichero")),
         }
     }
-    // Los segmentados aún buscan siempre 4 bytes alineados: con comprimidas darían una traza
-    // que no es la de la ISA elegida.
-    if options.isa.compressed && options.model != Model::SingleCycle {
-        return Err(format!(
-            "--isa {}: por ahora solo el modelo un-ciclo ejecuta instrucciones comprimidas",
-            options.isa.name().to_ascii_lowercase()
-        ));
-    }
     path.map(|path| (path, options))
         .ok_or_else(|| "falta el fichero que ejecutar".to_string())
 }
@@ -274,9 +266,12 @@ mod tests {
         assert!(parse_run_args(&["a.s", "--isa"]).is_err());
         let unknown = parse_run_args(&["a.s", "--isa", "rv64gc"]).unwrap_err();
         assert!(unknown.contains("rv64gc"), "{unknown}");
-        let pipelined = parse_run_args(&["a.s", "--isa", "rv32imc", "--cpu", "2-vias"]);
-        assert!(pipelined.unwrap_err().contains("un-ciclo"));
-        assert!(parse_run_args(&["a.s", "--isa", "rv32im", "--cpu", "2-vias"]).is_ok());
+        let (_, pipelined) =
+            parse_run_args(&["a.s", "--isa", "rv32imc", "--cpu", "2-vias"]).unwrap();
+        assert_eq!(
+            (pipelined.isa, pipelined.model),
+            (Isa::RV32IMC, Model::DualIssue)
+        );
 
         assert_eq!(
             parse_asm_args(&["--isa", "rv32imc", "a.s"]),
