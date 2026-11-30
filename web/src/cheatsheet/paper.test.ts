@@ -108,6 +108,19 @@ describe('registerRanges', () => {
 describe('paperSheet', () => {
   const sheet: CheatSheet = {
     groups: [{ id: 'arithmetic', title: 'Aritméticas', instructions: [ADDI] }],
+    compressed: [
+      {
+        name: 'c.li',
+        syntax: 'c.li rd, imm',
+        summary: 'Carga',
+        expansion: 'addi rd, zero, imm',
+        format: 'CI',
+        constraints: [],
+        fields: [],
+        example: 'c.li a0, 1',
+        example_word: null,
+      },
+    ],
     pseudo_instructions: [
       {
         name: 'li',
@@ -135,6 +148,7 @@ describe('paperSheet', () => {
     const paper = paperSheet(sheet).blocks;
     expect(paper.map((block) => [block.kind, block.id, block.title])).toEqual([
       ['instructions', 'paper-cs-arithmetic', 'Aritméticas'],
+      ['compressed', 'paper-cs-compressed', 'Comprimidas (extensión C)'],
       ['pseudo', 'paper-cs-pseudo', 'Pseudoinstrucciones'],
       ['directives', 'paper-cs-directives', 'Directivas'],
       ['syscalls', 'paper-cs-syscalls', 'Llamadas al sistema (ecall)'],
@@ -142,6 +156,7 @@ describe('paperSheet', () => {
     ]);
     expect(paper.map((block) => block.rows[0])).toEqual([
       { name: 'addi', syntax: 'addi rd, rs1, imm', detail: 'rd = addi', format: 'I' },
+      { name: 'c.li', syntax: 'c.li rd, imm', detail: '= addi rd, zero, imm', format: 'CI' },
       {
         name: 'li',
         syntax: 'li rd, imm',

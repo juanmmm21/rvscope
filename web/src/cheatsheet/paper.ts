@@ -17,8 +17,8 @@ export interface PaperRow {
   readonly name: string;
   readonly syntax: string;
   readonly detail: string;
-  // Formato de la instrucción; `null` en lo que no es una instrucción real.
-  readonly format: InstructionFormat | null;
+  // Formato de la instrucción (R…J o CR…CJ); `null` en lo que no es una instrucción real.
+  readonly format: string | null;
 }
 
 export interface PaperBlock {
@@ -60,6 +60,18 @@ export function paperSheet(sheet: CheatSheet): Paper {
             name: instruction.name,
             syntax: instruction.syntax,
             detail: instruction.operation,
+            format: instruction.format,
+          })),
+        };
+      case 'compressed':
+        return {
+          kind: section.kind,
+          id,
+          title: section.title,
+          rows: section.entries.map((instruction) => ({
+            name: instruction.name,
+            syntax: instruction.syntax,
+            detail: `= ${instruction.expansion}`,
             format: instruction.format,
           })),
         };

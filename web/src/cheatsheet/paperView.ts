@@ -5,7 +5,7 @@ import type { Paper, PaperBlock, PaperFormat } from './paper';
 export function renderPaper(container: HTMLElement, paper: Paper): void {
   const title = document.createElement('h2');
   title.className = 'paper-title';
-  title.textContent = 'rvscope · chuleta de RISC-V · RV32IM';
+  title.textContent = 'rvscope · chuleta de RISC-V · RV32IM y C';
   container.replaceChildren(
     title,
     formatTable(paper.formats),
