@@ -58,8 +58,11 @@ test('al imprimir solo sale la chuleta, con todo su contenido', async ({ page })
     await expect(page.locator(selector)).toBeHidden();
   }
   await expect(paper.locator('.paper-formats tbody tr')).toHaveCount(6);
-  // 48 instrucciones (cada una una vez), 36 pseudo y 26 directivas, como en el panel.
-  await expect(paper.locator('.paper-block dt small')).toHaveCount(48);
+  // 48 instrucciones (cada una una vez), 27 comprimidas, 36 pseudo y 26 directivas, como en
+  // el panel.
+  await expect(paper.locator('.paper-block dt small')).toHaveCount(48 + 27);
+  await expect(paper.locator('#paper-cs-compressed ~ dl > div')).toHaveCount(27);
+  await expect(paper.locator('#paper-cs-compressed ~ dl')).toContainText('c.lwsp rd, uimm(sp)');
   await expect(paper.locator('#paper-cs-pseudo ~ dl > div')).toHaveCount(36);
   await expect(paper.locator('#paper-cs-directives ~ dl > div')).toHaveCount(26);
   await expect(paper.locator('#paper-cs-registers ~ dl')).toContainText('x18–x27 s2–s11');

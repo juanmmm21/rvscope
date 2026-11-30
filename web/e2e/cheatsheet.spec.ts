@@ -24,8 +24,20 @@ async function open(page: Page): Promise<void> {
 }
 
 // Las fichas con los campos más enrevesados: inmediato partido, funct7 en un formato I,
-// funct12 fijo y los conjuntos de fence.
-const TRICKY_CARDS = ['sw', 'beq', 'jal', 'srai', 'ecall', 'fence'];
+// funct12 fijo, los conjuntos de fence y, en las comprimidas, los inmediatos más repartidos y
+// los campos de un bit.
+const TRICKY_CARDS = [
+  'sw',
+  'beq',
+  'jal',
+  'srai',
+  'ecall',
+  'fence',
+  'c.jal',
+  'c.srli',
+  'c.addi16sp',
+  'c.lw',
+];
 
 async function openCards(page: Page, names: readonly string[]): Promise<void> {
   for (const name of names) {
@@ -57,6 +69,7 @@ const SECTIONS = [
   'Multiplicación (M)',
   'División (M)',
   'Sistema',
+  'Comprimidas (extensión C)',
   'Pseudoinstrucciones',
   'Directivas',
   'Llamadas al sistema (ecall)',
@@ -84,6 +97,8 @@ test('la chuleta trae todas las instrucciones, pseudoinstrucciones, ecalls y reg
   for (const name of ['lui', 'jalr', 'sltiu', 'srai', 'mulhsu', 'remu', 'ecall', 'fence']) {
     expect(names, name).toContain(name);
   }
+  // Las 27 comprimidas de RV32C sin coma flotante.
+  await expect(page.locator('.cs-section[data-kind="compressed"] .cs-open')).toHaveCount(27);
   await expect(page.locator('.cs-section[data-kind="pseudo"] .cs-entry')).toHaveCount(36);
   await expect(page.locator('.cs-section[data-kind="directives"] .cs-entry')).toHaveCount(26);
   await expect(page.locator('.cs-registers tbody tr')).toHaveCount(32);
@@ -226,6 +241,44 @@ test('cada instrucción se despliega en su ficha con los campos de bits y un eje
   ]);
 });
 
+test('cada comprimida enseña su expansión, sus 16 bits y lo que exige a sus operandos', async ({
+  page,
+}) => {
+  await open(page);
+  await page.locator('#cheatsheet-toggle').click();
+  const addi = page.locator('.cs-entry[data-instruction="c.addi"]');
+  await expect(addi.locator('dt')).toContainText('c.addi rd, nzimm');
+  await expect(addi.locator('.cs-tag')).toHaveText('formato CI');
+  await expect(addi.locator('.cs-operation').first()).toHaveText('→ addi rd, rd, nzimm');
+  await addi.locator('.cs-open').click();
+  const card = addi.locator('.cs-card');
+  await expect(card.locator('.cs-example')).toContainText('c.addi a0, -1');
+  await expect(card.locator('.cs-example')).toContainText('0x157d');
+  await expect(card.locator('thead th')).toHaveText([
+    'funct3 (fijo)',
+    'nzimm[5]',
+    'rd/rs1',
+    'nzimm[4:0]',
+    'op (fijo)',
+  ]);
+  await expect(card.locator('.cs-range td')).toHaveText(['15–13', '12', '11–7', '6–2', '1–0']);
+  await expect(card.locator('.cs-bits td')).toHaveText(['000', '1', '01010', '11111', '01']);
+  await expect(card.locator('.cs-constraints li')).toHaveText([
+    'rd/rs1 ≠ x0',
+    'nzimm: de -32 a 31, ≠ 0',
+  ]);
+  await expect(card.locator('.cs-note')).toContainText('RV32IMC');
+
+  // El salto de 11 bits repartido como en la especificación, y el sp fijo de c.addi16sp.
+  await openCards(page, ['c.jal', 'c.addi16sp']);
+  await expect(page.locator('.cs-entry[data-instruction="c.jal"] thead th').nth(1)).toHaveText(
+    'offset[11|4|9:8|10|6|7|3:1|5]',
+  );
+  await expect(
+    page.locator('.cs-entry[data-instruction="c.addi16sp"] .cs-bits td.cs-fixed'),
+  ).toHaveText(['011', '00010', '01']);
+});
+
 test('el buscador filtra la chuleta sin tildes ni mayúsculas y lleva al resultado', async ({
   page,
 }) => {
@@ -264,6 +317,15 @@ test('el buscador filtra la chuleta sin tildes ni mayúsculas y lleva al resulta
   await expect(
     page.locator('.cs-section[data-kind="pseudo"] .cs-entry:visible .cs-mnemonic'),
   ).toContainText(['ret']);
+
+  // Las comprimidas, como grupo y por la instrucción a la que equivalen.
+  await search.fill('comprimida');
+  await expect(visibleSections).toHaveText(['Comprimidas (extensión C)']);
+  await expect(status).toHaveText('27 coincidencias');
+  await search.fill('extension c lw');
+  await expect(
+    page.locator('.cs-section[data-kind="compressed"] .cs-entry:visible .cs-open .cs-mnemonic'),
+  ).toHaveText(['c.lw', 'c.lwsp']);
 
   await search.fill('zzz');
   await expect(status).toHaveText('Nada coincide con «zzz»');

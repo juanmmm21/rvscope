@@ -111,6 +111,27 @@ test('F2 sobre una instrucción abre la chuleta en su ficha y Escape vuelve al e
   ).toBeFocused();
 });
 
+test('una comprimida tiene su ficha en el editor y F2 la abre en la chuleta', async ({ page }) => {
+  await open(page);
+  await page.locator('#isa').selectOption('rv32imc');
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('c.lwsp ra, 12(sp)');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowRight');
+  const tooltip = card(page);
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText('c.lwsp rd, uimm(sp)');
+  await expect(tooltip).toContainText('comprimida · formato CI');
+  await expect(tooltip).toContainText('= lw rd, uimm(sp)');
+  await expect(tooltip).toContainText('Formato CI · extensión C, 2 bytes · con la ISA RV32IMC');
+  await page.keyboard.press('F2');
+  const button = page.locator('.cs-entry[data-instruction="c.lwsp"] .cs-open');
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+});
+
 for (const scheme of ['dark', 'light'] as const) {
   test(`ficha del editor sin fallos de accesibilidad en tema ${scheme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
