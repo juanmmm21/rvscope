@@ -1,8 +1,9 @@
-//! Tabla de instrucciones de RISC-V (RV32I + M), codificación y decodificación.
+//! Tabla de instrucciones de RISC-V (RV32I + M y la extensión C), codificación y decodificación.
 //!
 //! La tabla ([`INSTRUCTIONS`] y [`PSEUDO_INSTRUCTIONS`]) es la fuente única de lo que admite
 //! rvscope: el ensamblador, el simulador y la chuleta de la interfaz salen de ella.
 
+mod compressed;
 mod format;
 mod instruction;
 mod layout;
@@ -10,6 +11,11 @@ mod pseudo;
 mod register;
 mod table;
 
+pub use compressed::{
+    CFormat, CImmediate, CMnemonic, COMPRESSED_INSTRUCTIONS, COperands, CRegField, CRegSlot,
+    CompressedInstruction, CompressedSpec, Expansion, FixedBits, ImmPiece, RegRule, Source,
+    find_compressed, is_compressed,
+};
 pub use format::{BitField, Format};
 pub use instruction::{DecodeError, EncodeError, Instruction, fence_set};
 pub use layout::EncodedField;
