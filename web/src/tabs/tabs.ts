@@ -4,6 +4,7 @@ import {
   VIEWS,
   isTabKey,
   isViewId,
+  shortcutLabel,
   storedView,
   viewAfterKey,
   type ViewId,
@@ -39,6 +40,8 @@ export class ViewTabs {
         throw new Error(`pestaña mal descrita en index.html: ${button.id}`);
       }
       tabs.set(view, { button, panel });
+      button.setAttribute('aria-keyshortcuts', shortcutLabel(view));
+      button.title = shortcutLabel(view).replace('Shift', 'Mayús');
       button.addEventListener('click', () => {
         this.show(view);
       });
@@ -64,6 +67,12 @@ export class ViewTabs {
   }
 
   show(view: ViewId, options: { focus?: boolean; remember?: boolean } = {}): void {
+    // Con un atajo el foco puede estar en la vista que se cierra (el editor, por ejemplo): si
+    // no se recoloca, se pierde en el `body` y Tab vuelve a empezar desde arriba.
+    const active = document.activeElement;
+    const focusLost = [...this.#tabs]
+      .filter(([id]) => id !== view)
+      .some(([, tab]) => active !== null && tab.panel.contains(active));
     this.#current = view;
     for (const [id, tab] of this.#tabs) {
       const selected = id === view;
@@ -71,7 +80,7 @@ export class ViewTabs {
       tab.button.tabIndex = selected ? 0 : -1;
       tab.panel.hidden = !selected;
     }
-    if (options.focus === true) {
+    if (options.focus === true || focusLost) {
       this.#tabs.get(view)?.button.focus();
     }
     if (options.remember !== false) {

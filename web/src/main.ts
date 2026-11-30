@@ -33,6 +33,7 @@ import { plural, runCounters } from './run/stats';
 import { THEME_CHOICES, applyTheme, readTheme, storeTheme } from './theme/theme';
 import { Splitters } from './layout/splitters';
 import { ViewTabs } from './tabs/tabs';
+import { viewForShortcut } from './tabs/views';
 
 // Pantalla de trabajo: editor, controles de ejecución, registros y consola. Todo lo que pasa
 // en el procesador lo dice el núcleo; aquí solo se le piden operaciones y se pinta la foto.
@@ -637,6 +638,13 @@ class Workbench {
       action = () => {
         this.#assemble();
       };
+    } else {
+      const view = viewForShortcut(event);
+      if (view !== null) {
+        action = () => {
+          this.#views.show(view);
+        };
+      }
     }
     if (action !== null) {
       event.preventDefault();
