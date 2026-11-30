@@ -163,7 +163,8 @@ enum Name<'a> {
 
 /// Operación en 64 bits. Suma, resta y producto avisan si se desbordan; los desplazamientos y
 /// las operaciones de bits trabajan con complemento a dos, que es lo que se espera al escribir
-/// máscaras como `(1 << 32) - 1`.
+/// máscaras como `(1 << 32) - 1`. `>>` es lógico, como en gas: los riscv-tests de RV64 calculan
+/// así el resultado esperado de `srl` (`0xffffffff80000000 >> 1` es `0x7fffffffc0000000`).
 fn binary(op: BinaryOp, left: i64, right: i64) -> LineResult<i64> {
     let error = |message: &str| LineError::new(Span::default(), message);
     let overflow = || error("la expresión se desborda");
@@ -180,7 +181,7 @@ fn binary(op: BinaryOp, left: i64, right: i64) -> LineResult<i64> {
         BinaryOp::Div if right == 0 => Err(error("división por cero en la expresión")),
         BinaryOp::Div => left.checked_div(right).ok_or_else(overflow),
         BinaryOp::Shl => Ok(left.wrapping_shl(shift()?)),
-        BinaryOp::Shr => Ok(left >> shift()?),
+        BinaryOp::Shr => Ok(((left as u64) >> shift()?) as i64),
         BinaryOp::And => Ok(left & right),
         BinaryOp::Or => Ok(left | right),
         BinaryOp::Xor => Ok(left ^ right),
@@ -213,7 +214,8 @@ mod tests {
     #[test]
     fn binary_operators() {
         assert_eq!(binary(BinaryOp::Shl, 1, 32), Ok(1 << 32));
-        assert_eq!(binary(BinaryOp::Shr, -8, 1), Ok(-4));
+        assert_eq!(binary(BinaryOp::Shr, -8, 1), Ok(0x7fff_ffff_ffff_fffc));
+        assert_eq!(binary(BinaryOp::Shr, 0x8000_0000, 4), Ok(0x0800_0000));
         assert_eq!(
             binary(BinaryOp::And, -0x8000_0000, 0xffff_ffff),
             Ok(0x8000_0000)
