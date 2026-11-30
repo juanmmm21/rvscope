@@ -39,3 +39,27 @@ export function viewAfterKey(current: ViewId, key: TabKey): ViewId {
           : (index + 1) % VIEWS.length;
   return VIEWS[next] ?? DEFAULT_VIEW;
 }
+
+// Alt+Mayús+1…5 abre cada vista desde cualquier sitio, también desde el editor. Ctrl+número y,
+// en Linux, Alt+número los reserva el navegador para sus pestañas. Se mira `code` y no `key`
+// porque con Mayús o con Opción en macOS la tecla da otro carácter (¡, ⁄…).
+export function viewForShortcut(event: {
+  readonly code: string;
+  readonly altKey: boolean;
+  readonly shiftKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+}): ViewId | null {
+  if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) {
+    return null;
+  }
+  const match = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+  if (match === null) {
+    return null;
+  }
+  return VIEWS[Number(match[1]) - 1] ?? null;
+}
+
+export function shortcutLabel(view: ViewId): string {
+  return `Alt+Shift+${String(VIEWS.indexOf(view) + 1)}`;
+}
