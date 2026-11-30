@@ -129,3 +129,19 @@ fn the_report_explains_the_extra_cycles() {
     let report = String::from_utf8_lossy(&dual.stderr);
     assert!(report.contains("ciclos con dos emitidas: "), "{report}");
 }
+
+#[test]
+fn rv64_runs_from_the_terminal_with_64_bit_registers() {
+    let source = "li a0, 1\nslli a0, a0, 40\nli a7, 1\necall\nli a0, 0\nli a7, 93\necall\n";
+    let output = rvscope_run("rv64", source, "", &["--isa", "rv64im", "--trace"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1099511627776");
+    let report = String::from_utf8_lossy(&output.stderr);
+    assert!(report.contains("a0 = 0x0000010000000000"), "{report}");
+    assert!(report.contains("  a0 0x0000000000000000"), "{report}");
+    assert!(report.contains("pc: 0x000000000000001c"), "{report}");
+    assert_eq!(output.status.code(), Some(0));
+    // En RV32 no se puede desplazar 40 bits: es un error de ensamblado en su línea.
+    let rv32 = rvscope_run("rv32", source, "", &[]);
+    assert!(String::from_utf8_lossy(&rv32.stderr).contains("rv32.s:2:"));
+    assert_eq!(rv32.status.code(), Some(1));
+}

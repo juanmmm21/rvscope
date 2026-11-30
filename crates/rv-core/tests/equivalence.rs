@@ -4,13 +4,15 @@
 //! terminan con la `ecall` de salida; aquí se cubren las otras formas de acabar: cada
 //! excepción, fallos en la sombra de un salto o detrás de la salida (que no deben ocurrir),
 //! fallos en cualquiera de las dos vías de la doble emisión y programas que leen entrada. Con
-//! la extensión C, lo mismo con instrucciones de 2 y 4 bytes mezcladas (ADR 0007).
+//! la extensión C, lo mismo con instrucciones de 2 y 4 bytes mezcladas, y en RV64, con
+//! registros y direcciones de 64 bits (ADR 0007).
 
 #![allow(clippy::unwrap_used)]
 
 use rv_asm::{Layout, Program, assemble_with_isa};
 use rv_core::{
-    ArchState, DualIssue, FiveStage, Halt, Hazards, Processor, Retired, SingleCycle, Stats, Trap,
+    AccessKind, ArchState, DualIssue, FiveStage, Halt, Hazards, MemoryError, Processor, Retired,
+    SingleCycle, Stats, Trap,
 };
 use rv_isa::Isa;
 
@@ -349,5 +351,129 @@ fn compressed_faults_stop_every_model_at_the_same_place() {
             "c.li a2, 1\nlw a1, 1(zero)\nc.li a2, 5\nli a7, 10\necall\n",
         );
         assert!(matches!(trap_c(&older), Trap::Memory(_)), "{older}");
+    }
+}
+
+/// Lo que imprime un programa, después de comprobar que todos los modelos acaban igual.
+fn output(source: &str, isa: Isa, input: Input) -> (Trap, String) {
+    let halt = equivalent_with(source, isa, input);
+    let program = assemble_with_isa(source, Layout::default(), isa).unwrap();
+    (halt.trap, execute(&program, MODELS[0].1, input).0.output)
+}
+
+#[test]
+fn rv64_programs_use_the_whole_register() {
+    let source = ".data\nv: .dword 0x0123456789abcdef, -1, 0\nw: .word 0x80000000\n.text\n\
+         la t0, v\nld a0, 0(t0)\nld a1, 8(t0)\nlwu a2, 24(t0)\nlw a3, 24(t0)\n\
+         addw a4, a2, a2\naddiw a5, a2, -1\nmulh a6, a0, a0\nsrai s2, a3, 63\n\
+         slli s3, a0, 4\nsrliw s4, a3, 4\nsraiw s5, a3, 4\ndivw s6, a3, a1\n\
+         remuw s7, a0, zero\nsd a0, 16(t0)\nld s8, 16(t0)\n\
+         addi sp, sp, -16\nsd s8, 8(sp)\nld s9, 8(sp)\naddi sp, sp, 16\n\
+         mv a0, s9\nli a7, 1\necall\nli a0, 10\nli a7, 11\necall\n\
+         mv a0, s5\nli a7, 34\necall\nli a0, 10\nli a7, 11\necall\n\
+         mv a0, a1\nli a7, 36\necall\nli a7, 10\necall\n";
+    for n in 0..4 {
+        let (trap, printed) = output(&shifted(n, source), Isa::RV64IM, &[]);
+        assert_eq!(trap, Trap::Exited { code: 0 });
+        assert_eq!(
+            printed,
+            "81985529216486895\n0xfffffffff8000000\n18446744073709551615"
+        );
+    }
+    let program = assemble_with_isa(source, Layout::default(), Isa::RV64IM).unwrap();
+    let (outcome, _) = execute(&program, MODELS[0].1, &[]);
+    let read = |name: &str| {
+        outcome
+            .state
+            .registers
+            .read(rv_isa::Reg::parse(name).unwrap())
+    };
+    assert_eq!(read("a2"), 0x8000_0000);
+    assert_eq!(read("a3"), 0xffff_ffff_8000_0000);
+    assert_eq!(read("a4"), 0);
+    assert_eq!(read("a5"), 0x7fff_ffff);
+    assert_eq!(read("a6"), 0x0001_4b66_dc33_f6ac);
+    assert_eq!(read("s2"), u64::MAX);
+    assert_eq!(read("s3"), 0x1234_5678_9abc_def0);
+    assert_eq!(read("s4"), 0x0800_0000);
+    assert_eq!(read("s6"), 0xffff_ffff_8000_0000);
+    assert_eq!(read("s7"), 0xffff_ffff_89ab_cdef);
+}
+
+#[test]
+fn rv64_reaches_the_devices_at_the_sign_extended_addresses() {
+    // `lui t0, 0xffff0` extiende el signo en RV64: los ejemplos de E/S valen sin cambios.
+    let leds = "lui t0, 0xffff0\nli t1, 0x8001\nsw t1, 0(t0)\nlw a0, 0(t0)\n\
+         sub a0, a0, t1\nli a7, 93\necall\n";
+    assert_eq!(
+        equivalent_with(leds, Isa::RV64IM, &[]).trap,
+        Trap::Exited { code: 0 }
+    );
+    // 0xffff0000 con ceros arriba no es la E/S, ni ninguna otra dirección que no sea la
+    // extensión de signo de una de 32 bits.
+    for (address, body) in [
+        (0xffff_0000, "li t0, 0xffff0000\nlw a0, 0(t0)\n"),
+        (0x1_0000_0000, "li t0, 1\nslli t0, t0, 32\nld a0, 0(t0)\n"),
+        (0x1_1000_0000, "li t0, 0x110000000\nsd t0, 0(t0)\n"),
+    ] {
+        let source = format!("{body}li a7, 10\necall\n");
+        let halt = equivalent_with(&source, Isa::RV64IM, &[]);
+        assert!(
+            matches!(
+                halt.trap,
+                Trap::Memory(MemoryError::Unmapped { address: at, .. }) if at == address
+            ),
+            "{source}: {:?}",
+            halt.trap
+        );
+    }
+    let misaligned = "li t0, 0x10000004\nld a0, 0(t0)\nli a7, 10\necall\n";
+    assert_eq!(
+        equivalent_with(misaligned, Isa::RV64IM, &[]).trap,
+        Trap::Memory(MemoryError::Misaligned {
+            address: 0x1000_0004,
+            width: rv_core::Width::Double,
+            access: AccessKind::Load
+        })
+    );
+}
+
+#[test]
+fn rv64_reads_and_prints_64_bit_integers() {
+    let double = "li a7, 5\necall\nslli a0, a0, 1\nli a7, 1\necall\nli a7, 10\necall\n";
+    assert_eq!(
+        output(double, Isa::RV64IM, &["-9000000000000\n"]),
+        (Trap::Exited { code: 0 }, "-18000000000000".to_owned())
+    );
+    // En RV32 el mismo número no cabe en un registro.
+    assert_eq!(
+        equivalent(double, &["-9000000000000\n"]).trap,
+        Trap::InvalidInteger
+    );
+    let binary = "li a0, -2\nli a7, 35\necall\nli a7, 10\necall\n";
+    assert_eq!(
+        output(binary, Isa::RV64IM, &[]).1,
+        format!("{}0", "1".repeat(63))
+    );
+    assert_eq!(
+        output(binary, Isa::RV32IM, &[]).1,
+        format!("{}0", "1".repeat(31))
+    );
+}
+
+#[test]
+fn rv64_compressed_instructions_end_the_same_in_every_alignment() {
+    let body = ".data\nv: .dword 5, 7\n.text\n\
+         la a1, v\nc.ld a0, 0(a1)\nc.ld a2, 8(a1)\nc.addw a0, a2\nc.addiw a0, 1\n\
+         c.addi16sp sp, -16\nc.sdsp a0, 8(sp)\nc.ldsp a3, 8(sp)\nc.addi16sp sp, 16\n\
+         c.sd a3, 0(a1)\nc.subw a3, a2\nc.slli a3, 40\n\
+         mv a0, a3\nli a7, 1\necall\nli a7, 10\necall\n";
+    for n in 0..4 {
+        let source = shifted_c(n, body);
+        assert_eq!(
+            output(&source, Isa::RV64IMC, &[]),
+            (Trap::Exited { code: 0 }, "6597069766656".to_owned()),
+            "{source}"
+        );
     }
 }
