@@ -7,7 +7,7 @@
 //! es determinista, así que basta con recordar cuántos pasos se dieron y en qué momento llegó
 //! cada entrada de la consola o se movió cada interruptor (ADR 0005).
 
-use rv_asm::{AsmError, DIRECTIVES, MODIFIERS, Program};
+use rv_asm::{AsmError, DIRECTIVES, Layout, ListingEntry, MODIFIERS, Program};
 use rv_core::{
     Cache, CacheAccess, CacheConfig, CacheConfigError, CacheStats, CacheSystem, DISPLAY_ADDRESS,
     DISPLAY_HEIGHT, DISPLAY_WIDTH, DataAccess, DevicesState, Halt, HistoryPoint, LED_COUNT,
@@ -16,7 +16,10 @@ use rv_core::{
     SWITCH_COUNT, SWITCHES_ADDRESS, SlotState, Stage, Stats, TraceCell, Trap, WritePolicy,
     devices_state, display_rgba,
 };
-use rv_isa::{INSTRUCTIONS, Instruction, PSEUDO_INSTRUCTIONS, Reg, RegisterStyle};
+use rv_isa::{
+    COMPRESSED_INSTRUCTIONS, CompressedInstruction, INSTRUCTIONS, Instruction, Isa,
+    PSEUDO_INSTRUCTIONS, Reg, RegisterStyle, is_compressed,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -38,6 +41,8 @@ pub enum SessionError {
     NotAssembled,
     #[error("no hay un modelo de procesador «{0}»")]
     UnknownModel(String),
+    #[error(transparent)]
+    UnknownIsa(#[from] rv_isa::UnknownIsa),
     #[error("no se pueden leer {0} bytes de una vez (como mucho {MAX_MEMORY_READ})")]
     ReadTooLarge(u32),
     #[error(transparent)]
@@ -61,9 +66,15 @@ pub struct AssembleReport {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ListingLine {
     pub address: u32,
+    /// En una comprimida, la media palabra.
     pub word: u32,
+    /// Bytes: 2 una comprimida y 4 el resto.
+    pub size: u32,
     pub line: usize,
+    /// Tal como se escribió: en una comprimida, su forma comprimida.
     pub text: String,
+    /// Instrucción de 32 bits a la que equivale una comprimida (ADR 0007).
+    pub expansion: Option<String>,
     /// Pseudoinstrucción de la que sale, si la hay.
     pub pseudo: Option<&'static str>,
 }
@@ -85,6 +96,17 @@ pub struct Vocabulary {
     pub registers: Vec<&'static str>,
     /// Sin el `%`.
     pub modifiers: Vec<&'static str>,
+}
+
+/// Una ISA que se puede elegir (ADR 0007).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct IsaInfo {
+    /// Lo que entiende `set_isa`, y lo que guarda la web.
+    pub id: &'static str,
+    /// Nombre corto, para el selector.
+    pub label: &'static str,
+    pub title: &'static str,
+    pub compressed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -132,6 +154,7 @@ pub enum RunStop {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
     pub model: &'static str,
+    pub isa: &'static str,
     pub status: Status,
     pub pc: u32,
     pub registers: [u32; 32],
@@ -226,7 +249,12 @@ pub struct StageSnapshot {
 pub struct SlotSnapshot {
     pub pc: u32,
     pub word: Option<u32>,
+    /// 2 si la palabra es una media palabra (comprimida) y 4 si no.
+    pub length: u32,
+    /// Tal como se escribió; en una comprimida, su forma comprimida.
     pub text: Option<String>,
+    /// La instrucción de 32 bits que se ejecuta en lugar de una comprimida.
+    pub expansion: Option<String>,
     pub line: Option<usize>,
     pub state: SlotState,
     pub control: Option<rv_core::Control>,
@@ -256,6 +284,7 @@ pub struct PipelineTable {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TableRow {
     pub pc: u32,
+    /// Tal como se escribió (la forma comprimida, si lo es).
     pub text: Option<String>,
     pub line: Option<usize>,
     pub cells: Vec<TraceCell>,
@@ -584,6 +613,8 @@ fn apply_input(machine: &mut Machine, kind: &InputKind) {
 #[derive(Clone, Debug)]
 pub struct Session {
     model: Model,
+    /// Con la que se ensambla lo siguiente; el programa cargado lleva la suya.
+    isa: Isa,
     loaded: Option<Loaded>,
     breakpoints: Vec<u32>,
     /// Cachés configuradas, vacías: cada programa cargado empieza con una copia.
@@ -602,6 +633,7 @@ impl Session {
     pub fn new() -> Session {
         Session {
             model: Model::SingleCycle,
+            isa: Isa::default(),
             loaded: None,
             breakpoints: Vec::new(),
             caches: CacheSystem::default(),
@@ -624,6 +656,18 @@ impl Session {
             .collect()
     }
 
+    pub fn isas() -> Vec<IsaInfo> {
+        Isa::ALL
+            .into_iter()
+            .map(|isa| IsaInfo {
+                id: isa.id(),
+                label: isa.name(),
+                title: isa_title(isa),
+                compressed: isa.compressed,
+            })
+            .collect()
+    }
+
     pub fn vocabulary() -> Vocabulary {
         let mut registers: Vec<&'static str> = (0..32u8)
             .filter_map(Reg::new)
@@ -631,7 +675,13 @@ impl Session {
             .collect();
         registers.push("fp");
         Vocabulary {
-            instructions: INSTRUCTIONS.iter().map(|spec| spec.name).collect(),
+            // Las comprimidas se resaltan aunque C no esté activada: el ensamblador las reconoce
+            // y explica que falta la extensión.
+            instructions: INSTRUCTIONS
+                .iter()
+                .map(|spec| spec.name)
+                .chain(COMPRESSED_INSTRUCTIONS.iter().map(|spec| spec.name))
+                .collect(),
             pseudo_instructions: PSEUDO_INSTRUCTIONS.iter().map(|spec| spec.name).collect(),
             directives: DIRECTIVES.iter().map(|spec| spec.name).collect(),
             registers,
@@ -643,10 +693,30 @@ impl Session {
         self.model
     }
 
+    pub fn isa(&self) -> Isa {
+        self.isa
+    }
+
+    /// Cambia la ISA con la que se ensambla. El programa cargado se descarta si se ensambló con
+    /// otra: un programa con comprimidas no puede seguir en pantalla con C desactivada, así que
+    /// hasta volver a ensamblar no hay nada cargado.
+    pub fn set_isa(&mut self, id: &str) -> Result<(), SessionError> {
+        let isa: Isa = id.parse()?;
+        self.isa = isa;
+        if self
+            .loaded
+            .as_ref()
+            .is_some_and(|loaded| loaded.program.isa != isa)
+        {
+            self.loaded = None;
+        }
+        Ok(())
+    }
+
     /// Ensambla `source` y, si no hay errores, lo carga en el modelo actual desde el principio.
     /// Con errores se queda el programa anterior, para no perder lo que se estaba mirando.
     pub fn assemble(&mut self, source: &str) -> Result<AssembleReport, SessionError> {
-        let program = match rv_asm::assemble(source) {
+        let program = match rv_asm::assemble_with_isa(source, Layout::default(), self.isa) {
             Ok(program) => program,
             Err(errors) => {
                 return Ok(AssembleReport {
@@ -660,19 +730,7 @@ impl Session {
         let report = AssembleReport {
             ok: true,
             errors: Vec::new(),
-            listing: program
-                .listing
-                .iter()
-                .map(|entry| ListingLine {
-                    address: entry.address,
-                    word: entry.word,
-                    line: entry.line,
-                    text: entry
-                        .instruction
-                        .disassemble(entry.address, RegisterStyle::Abi),
-                    pseudo: entry.pseudo,
-                })
-                .collect(),
+            listing: program.listing.iter().map(listing_line).collect(),
             labels: program
                 .labels
                 .iter()
@@ -840,6 +898,7 @@ impl Session {
         let view = machine.view();
         Ok(Snapshot {
             model: self.model.id(),
+            isa: loaded.program.isa.id(),
             status,
             pc: state.pc,
             registers: *state.registers.values(),
@@ -869,8 +928,7 @@ impl Session {
                     pc: row.pc,
                     text: row
                         .word
-                        .and_then(|word| Instruction::decode(word).ok())
-                        .map(|instruction| instruction.disassemble(row.pc, RegisterStyle::Abi)),
+                        .and_then(|word| written_text(word, row.pc, loaded.program.isa)),
                     line: loaded.program.line_at(row.pc),
                     cells: row.cells.clone(),
                 })
@@ -949,6 +1007,55 @@ impl Session {
 
     fn loaded_mut(&mut self) -> Result<&mut Loaded, SessionError> {
         self.loaded.as_mut().ok_or(SessionError::NotAssembled)
+    }
+}
+
+fn isa_title(isa: Isa) -> &'static str {
+    if isa.compressed {
+        "RV32IMC: RV32IM más las instrucciones comprimidas de 16 bits de la extensión C"
+    } else {
+        "RV32IM: enteros de 32 bits con multiplicación y división, la de clase"
+    }
+}
+
+fn listing_line(entry: &ListingEntry) -> ListingLine {
+    let expansion = entry
+        .instruction
+        .disassemble(entry.address, RegisterStyle::Abi);
+    match entry.compressed {
+        Some(compressed) => ListingLine {
+            address: entry.address,
+            word: entry.word,
+            size: entry.size(),
+            line: entry.line,
+            text: compressed.disassemble(entry.address, RegisterStyle::Abi),
+            expansion: Some(expansion),
+            pseudo: entry.pseudo,
+        },
+        None => ListingLine {
+            address: entry.address,
+            word: entry.word,
+            size: entry.size(),
+            line: entry.line,
+            text: expansion,
+            expansion: None,
+            pseudo: entry.pseudo,
+        },
+    }
+}
+
+/// Desensamblado de una palabra buscada tal como se escribió: con C, una media palabra es una
+/// comprimida. `None` si no es una instrucción válida.
+fn written_text(word: u32, pc: u32, isa: Isa) -> Option<String> {
+    let low_half = (word & 0xffff) as u16;
+    if isa.compressed && is_compressed(low_half) {
+        CompressedInstruction::decode(low_half)
+            .ok()
+            .map(|compressed| compressed.disassemble(pc, RegisterStyle::Abi))
+    } else {
+        Instruction::decode(word)
+            .ok()
+            .map(|instruction| instruction.disassemble(pc, RegisterStyle::Abi))
     }
 }
 
@@ -1054,7 +1161,17 @@ fn stage_snapshots(program: &Program, view: &PipelineView) -> Vec<StageSnapshot>
                     lane.as_ref().map(|slot| SlotSnapshot {
                         pc: slot.pc,
                         word: slot.word,
-                        text: slot.instruction.map(|instruction| {
+                        length: slot.length,
+                        text: match (slot.compressed, slot.instruction) {
+                            (Some(compressed), _) => {
+                                Some(compressed.disassemble(slot.pc, RegisterStyle::Abi))
+                            }
+                            (None, Some(instruction)) => {
+                                Some(instruction.disassemble(slot.pc, RegisterStyle::Abi))
+                            }
+                            (None, None) => None,
+                        },
+                        expansion: slot.compressed.and(slot.instruction).map(|instruction| {
                             instruction.disassemble(slot.pc, RegisterStyle::Abi)
                         }),
                         line: program.line_at(slot.pc),

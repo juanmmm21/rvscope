@@ -418,8 +418,12 @@ fn changing_model_keeps_program_and_breakpoints() {
 #[test]
 fn vocabulary_lists_every_word_the_assembler_knows() {
     let vocabulary = Session::vocabulary();
-    assert_eq!(vocabulary.instructions.len(), rv_isa::INSTRUCTIONS.len());
+    assert_eq!(
+        vocabulary.instructions.len(),
+        rv_isa::INSTRUCTIONS.len() + rv_isa::COMPRESSED_INSTRUCTIONS.len()
+    );
     assert!(vocabulary.instructions.contains(&"addi"));
+    assert!(vocabulary.instructions.contains(&"c.addi4spn"));
     assert!(vocabulary.pseudo_instructions.contains(&"li"));
     assert!(vocabulary.directives.contains(&".word"));
     assert_eq!(vocabulary.modifiers, ["hi", "lo"]);
@@ -428,4 +432,113 @@ fn vocabulary_lists_every_word_the_assembler_knows() {
     for name in &vocabulary.registers {
         assert!(rv_isa::Reg::parse(name).is_some(), "{name}");
     }
+}
+
+/// Mezcla longitudes: la de 32 bits de en medio empieza en una dirección acabada en 2.
+const MIXED: &str = "
+        c.li a0, 5
+        addi a1, a0, 1
+        c.add a0, a1
+        c.mv a2, a0
+        li a7, 10
+        ecall
+";
+
+fn compressed_session(model: Model) -> Session {
+    let mut session = Session::new();
+    session.set_isa("rv32imc").unwrap();
+    session.set_model(model.id()).unwrap();
+    let report = session.assemble(MIXED).unwrap();
+    assert!(report.ok, "{:?}", report.errors);
+    session
+}
+
+#[test]
+fn the_isa_is_chosen_like_the_model() {
+    let isas = Session::isas();
+    assert_eq!(
+        isas.iter().map(|isa| isa.id).collect::<Vec<_>>(),
+        ["rv32im", "rv32imc"]
+    );
+    assert_eq!(isas[1].label, "RV32IMC");
+    assert!(isas[1].compressed && !isas[0].compressed);
+    let mut session = Session::new();
+    assert_eq!(session.isa(), rv_isa::Isa::RV32IM);
+    assert!(matches!(
+        session.set_isa("rv64gc"),
+        Err(SessionError::UnknownIsa(_))
+    ));
+    // Sin C, una comprimida es un error en su línea y columna.
+    let report = session.assemble(MIXED).unwrap();
+    assert!(!report.ok);
+    assert_eq!((report.errors[0].line, report.errors[0].column), (2, 9));
+    assert!(report.errors[0].message.contains("extensión C"));
+}
+
+#[test]
+fn compressed_listing_shows_both_forms() {
+    let mut session = compressed_session(Model::SingleCycle);
+    let report = session.assemble(MIXED).unwrap();
+    let sizes: Vec<u32> = report.listing.iter().map(|line| line.size).collect();
+    assert_eq!(sizes, [2, 4, 2, 2, 4, 4]);
+    let addresses: Vec<u32> = report.listing.iter().map(|line| line.address).collect();
+    assert_eq!(addresses, [0, 2, 6, 8, 10, 14]);
+    let first = &report.listing[0];
+    assert_eq!(first.text, "c.li a0, 5");
+    assert_eq!(first.expansion.as_deref(), Some("addi a0, zero, 5"));
+    assert!(first.word <= 0xffff);
+    assert_eq!(report.listing[1].expansion, None);
+    assert_eq!(report.listing[1].text, "addi a1, a0, 1");
+    assert_eq!(session.snapshot().unwrap().isa, "rv32imc");
+}
+
+#[test]
+fn compressed_programs_run_on_every_equivalent_model() {
+    for model in Model::ALL.into_iter().filter(|model| model.is_equivalent()) {
+        let mut session = compressed_session(model);
+        assert_eq!(run_to_end(&mut session), RunStop::Halted, "{model:?}");
+        let snapshot = session.snapshot().unwrap();
+        assert_eq!(snapshot.registers[12], 11, "{model:?}");
+        assert_eq!(snapshot.stats.retired, 6, "{model:?}");
+    }
+}
+
+#[test]
+fn stages_and_table_show_the_compressed_form_and_its_length() {
+    let mut session = compressed_session(Model::FiveStageForwarding);
+    session.step().unwrap();
+    let snapshot = session.snapshot().unwrap();
+    let fetch = snapshot.stages[0].lanes[0].as_ref().unwrap();
+    assert_eq!(fetch.text.as_deref(), Some("c.li a0, 5"));
+    assert_eq!(fetch.expansion.as_deref(), Some("addi a0, zero, 5"));
+    assert_eq!(fetch.length, 2);
+    assert_eq!(fetch.wires.unwrap().fallthrough, 2);
+    session.step().unwrap();
+    let snapshot = session.snapshot().unwrap();
+    let fetch = snapshot.stages[0].lanes[0].as_ref().unwrap();
+    assert_eq!(
+        (fetch.pc, fetch.length, fetch.expansion.as_deref()),
+        (2, 4, None)
+    );
+    assert_eq!(fetch.wires.unwrap().fallthrough, 6);
+    let table = session.pipeline_table().unwrap();
+    let texts: Vec<Option<&str>> = table.rows.iter().map(|row| row.text.as_deref()).collect();
+    assert_eq!(texts, [Some("c.li a0, 5"), Some("addi a1, a0, 1")]);
+}
+
+#[test]
+fn changing_the_isa_drops_a_program_assembled_with_the_other() {
+    let mut session = compressed_session(Model::SingleCycle);
+    session.set_isa("rv32imc").unwrap();
+    assert!(session.snapshot().is_ok(), "la misma ISA no descarta nada");
+    session.set_isa("rv32im").unwrap();
+    assert_eq!(session.step(), Err(SessionError::NotAssembled));
+    // Un programa sin comprimidas vale con las dos, pero se ensambla con la elegida.
+    assert!(session.assemble(FACTORIAL).unwrap().ok);
+    assert_eq!(session.snapshot().unwrap().isa, "rv32im");
+    session.set_isa("rv32imc").unwrap();
+    assert!(session.snapshot().is_err());
+    assert!(session.assemble(FACTORIAL).unwrap().ok);
+    assert_eq!(run_to_end(&mut session), RunStop::Halted);
+    assert_eq!(session.snapshot().unwrap().registers[10], 720);
 }

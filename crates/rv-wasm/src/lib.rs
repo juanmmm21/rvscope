@@ -26,6 +26,12 @@ pub fn models() -> Result<JsValue, JsError> {
     to_js(&Session::models())
 }
 
+/// ISAs que se pueden elegir (`IsaInfo[]`), la de por defecto primero.
+#[wasm_bindgen]
+pub fn isas() -> Result<JsValue, JsError> {
+    to_js(&Session::isas())
+}
+
 /// Registros con su nombre ABI, papel y quién los guarda (`RegisterInfo[]`), de la tabla de
 /// `rv-isa`: la interfaz no tiene su propia lista.
 #[wasm_bindgen]
@@ -105,6 +111,17 @@ impl Simulator {
 
     pub fn model(&self) -> String {
         self.session.model().id().to_owned()
+    }
+
+    /// Cambia la ISA de lo siguiente que se ensamble; si el programa cargado es de otra, se
+    /// descarta hasta volver a ensamblar.
+    #[wasm_bindgen(js_name = setIsa)]
+    pub fn set_isa(&mut self, id: &str) -> Result<(), JsError> {
+        self.session.set_isa(id).map_err(js_error)
+    }
+
+    pub fn isa(&self) -> String {
+        self.session.isa().id().to_owned()
     }
 
     pub fn reset(&mut self) -> Result<(), JsError> {
