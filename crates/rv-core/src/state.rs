@@ -7,12 +7,14 @@ use serde::Serialize;
 use crate::map::MapError;
 use crate::memory::Memory;
 use crate::syscall::Console;
+use crate::xlen;
 
-/// Banco de 32 registros enteros; `x0` vale siempre cero.
+/// Banco de 32 registros enteros; `x0` vale siempre cero. Son de 64 bits para servir a las dos
+/// bases: en RV32 los modelos solo escriben valores de 32 bits (ver [`crate::xlen`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Registers {
-    values: [u32; 32],
+    values: [u64; 32],
 }
 
 impl Registers {
@@ -20,12 +22,12 @@ impl Registers {
         Registers::default()
     }
 
-    pub fn read(&self, reg: Reg) -> u32 {
+    pub fn read(&self, reg: Reg) -> u64 {
         self.values.get(reg.index()).copied().unwrap_or(0)
     }
 
     /// Las escrituras en `x0` se descartan, como en el hardware.
-    pub fn write(&mut self, reg: Reg, value: u32) {
+    pub fn write(&mut self, reg: Reg, value: u64) {
         if reg == Reg::ZERO {
             return;
         }
@@ -34,7 +36,7 @@ impl Registers {
         }
     }
 
-    pub fn values(&self) -> &[u32; 32] {
+    pub fn values(&self) -> &[u64; 32] {
         &self.values
     }
 }
@@ -45,7 +47,7 @@ impl Registers {
 pub struct ArchState {
     /// Con la que se ensambló el programa: dice cómo se buscan y alinean las instrucciones.
     pub isa: Isa,
-    pub pc: u32,
+    pub pc: u64,
     pub registers: Registers,
     pub memory: Memory,
     pub console: Console,
@@ -55,11 +57,15 @@ impl ArchState {
     /// Estado inicial: el programa cargado, `pc` en la entrada y `sp` en lo alto de la pila.
     pub fn for_program(program: &Program) -> Result<ArchState, MapError> {
         let memory = Memory::with_program(program)?;
+        let base = program.isa.base;
         let mut registers = Registers::new();
-        registers.write(Reg::SP, memory.map().initial_sp());
+        registers.write(
+            Reg::SP,
+            xlen::virtual_address(base, memory.map().initial_sp()),
+        );
         Ok(ArchState {
             isa: program.isa,
-            pc: program.entry,
+            pc: xlen::virtual_address(base, program.entry),
             registers,
             memory,
             console: Console::new(),
@@ -85,8 +91,8 @@ mod tests {
     fn initial_state_follows_the_program() {
         let program = rv_asm::assemble("nop\nmain: nop\n.globl main\n").unwrap();
         let state = ArchState::for_program(&program).unwrap();
-        assert_eq!(state.pc, program.entry);
-        assert_eq!(state.registers.read(Reg::SP), INITIAL_SP);
+        assert_eq!(state.pc, u64::from(program.entry));
+        assert_eq!(state.registers.read(Reg::SP), u64::from(INITIAL_SP));
         assert_eq!(state.registers.read(Reg::RA), 0);
     }
 }

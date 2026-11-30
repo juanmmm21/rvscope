@@ -174,7 +174,7 @@ fn compressed_code_computes_what_its_expansion_computes() {
         assert_eq!(short.register_write, long.register_write);
         assert_eq!(short.data_access, long.data_access);
         if short.instruction.mnemonic != Mnemonic::Bne {
-            assert_eq!(short.next_pc, short.pc + short.length());
+            assert_eq!(short.next_pc, short.pc + u64::from(short.length()));
         }
     }
     // Todo es comprimido salvo la `ecall`, que no tiene forma de 16 bits.

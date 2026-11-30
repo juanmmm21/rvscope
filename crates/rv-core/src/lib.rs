@@ -16,6 +16,7 @@ mod syscall;
 mod trace;
 mod view;
 mod wires;
+pub mod xlen;
 
 pub use cache::{
     Cache, CacheAccess, CacheConfig, CacheConfigError, CacheOp, CacheStats, CacheSystem, Eviction,

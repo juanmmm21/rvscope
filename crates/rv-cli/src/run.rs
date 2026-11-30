@@ -4,8 +4,9 @@
 use std::io::{self, BufRead, Write};
 
 use rv_asm::Program;
+use rv_core::xlen;
 use rv_core::{AccessKind, Halt, MapError, MemoryError, Model, Processor, Retired, Stats, Trap};
-use rv_isa::{CompressedInstruction, Instruction, Isa, Reg, RegisterStyle};
+use rv_isa::{Base, CompressedInstruction, Instruction, Isa, Reg, RegisterStyle};
 
 /// Tope de ciclos por defecto: de sobra para los programas de clase y aun así un bucle
 /// infinito termina en pocos segundos.
@@ -124,9 +125,19 @@ fn feed_line(cpu: &mut dyn Processor, input: &mut impl BufRead) -> io::Result<()
     Ok(())
 }
 
-fn line_label(program: &Program, pc: u32) -> String {
-    program
-        .line_at(pc)
+/// Un valor del ancho de la base en hexadecimal: 8 cifras en RV32 y 16 en RV64.
+fn hex(base: Base, value: u64) -> String {
+    format!("0x{value:0width$x}", width = base.xlen() as usize / 4)
+}
+
+/// Dirección del programa (las del listado son de 32 bits) a la que corresponde `pc`.
+fn program_address(program: &Program, pc: u64) -> Option<u32> {
+    xlen::physical(program.isa.base, pc)
+}
+
+fn line_label(program: &Program, pc: u64) -> String {
+    program_address(program, pc)
+        .and_then(|address| program.line_at(address))
         .map_or_else(|| "     ".to_string(), |line| format!("L{line:<4}"))
 }
 
@@ -162,16 +173,18 @@ fn write_trace_line(
     style: RegisterStyle,
     report: &mut impl Write,
 ) -> io::Result<()> {
-    let text = describe(
-        &retired.instruction,
-        retired.compressed.as_ref(),
-        retired.pc,
-        style,
-    );
+    let base = program.isa.base;
+    // Lo retirado se buscó en la memoria, así que su `pc` siempre tiene dirección física.
+    let pc = program_address(program, retired.pc).unwrap_or(retired.pc as u32);
+    let text = describe(&retired.instruction, retired.compressed.as_ref(), pc, style);
     let word = word_hex(retired.word, retired.compressed.is_some());
     let mut effects: Vec<String> = Vec::new();
     if let Some(write) = retired.register_write {
-        effects.push(format!("{} = 0x{:08x}", write.reg.name(style), write.value));
+        effects.push(format!(
+            "{} = {}",
+            write.reg.name(style),
+            hex(base, write.value)
+        ));
     }
     if let Some(access) = retired.data_access {
         let verb = match access.kind {
@@ -179,15 +192,15 @@ fn write_trace_line(
             AccessKind::Load | AccessKind::Fetch => "lee",
         };
         effects.push(format!(
-            "{verb} {} B en 0x{:08x}: 0x{:08x}",
+            "{verb} {} B en {}: {}",
             access.width.bytes(),
-            access.address,
-            access.value
+            hex(base, access.address),
+            hex(base, access.value)
         ));
     }
     let line = format!(
-        "{cycle:>8}  {:08x}  {word}  {}  {text:<28} {}",
-        retired.pc,
+        "{cycle:>8}  {}  {word}  {}  {text:<28} {}",
+        &hex(base, retired.pc)[2..],
         line_label(program, retired.pc),
         effects.join("; ")
     );
@@ -209,7 +222,7 @@ fn write_summary(
     }
     match ending {
         Ending::Halted(halt) => {
-            match program.line_at(halt.pc) {
+            match program_address(program, halt.pc).and_then(|pc| program.line_at(pc)) {
                 Some(line) => writeln!(report, "parada en la línea {line}: {halt}")?,
                 None => writeln!(report, "parada: {halt}")?,
             }
@@ -222,18 +235,18 @@ fn write_summary(
         }
         Ending::CycleLimit => writeln!(
             report,
-            "sin terminar tras {} ciclos (pc = 0x{:08x}); sube el tope con --max-cycles",
+            "sin terminar tras {} ciclos (pc = {}); sube el tope con --max-cycles",
             cpu.stats().cycles,
-            cpu.state().pc
+            hex(program.isa.base, cpu.state().pc)
         )?,
     }
     let stats = cpu.stats();
     writeln!(
         report,
-        "ciclos: {}  instrucciones: {}  pc: 0x{:08x}",
+        "ciclos: {}  instrucciones: {}  pc: {}",
         stats.cycles,
         stats.retired,
-        cpu.state().pc
+        hex(program.isa.base, cpu.state().pc)
     )?;
     write_timing(cpu, report)?;
     write_registers(cpu, style, report)
@@ -263,7 +276,7 @@ fn write_timing(cpu: &dyn Processor, report: &mut impl Write) -> io::Result<()> 
 /// Olvidar la `ecall` de salida es el despiste más común: el `pc` llega justo al final del
 /// texto y la búsqueda falla allí.
 fn ran_off_the_end(program: &Program, halt: Halt) -> bool {
-    u64::from(halt.pc) == program.text.end()
+    halt.pc == program.text.end()
         && matches!(
             halt.trap,
             Trap::Memory(MemoryError::Unmapped {
@@ -279,10 +292,17 @@ fn write_registers(
     style: RegisterStyle,
     report: &mut impl Write,
 ) -> io::Result<()> {
-    let registers = &cpu.state().registers;
+    let state = cpu.state();
+    let registers = &state.registers;
     let cells: Vec<String> = (0u8..32)
         .filter_map(Reg::new)
-        .map(|reg| format!("{:>4} 0x{:08x}", reg.name(style), registers.read(reg)))
+        .map(|reg| {
+            format!(
+                "{:>4} {}",
+                reg.name(style),
+                hex(state.isa.base, registers.read(reg))
+            )
+        })
         .collect();
     for row in cells.chunks(4) {
         writeln!(report, "{}", row.join("   "))?;

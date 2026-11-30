@@ -2,7 +2,7 @@
 //! instrucción entre etapas y el trabajo de ID, MEM y WB, que no cambia entre modelos. Lo que
 //! sí cambia (cuántas vías, la unidad de riesgos) vive en cada modelo.
 
-use rv_isa::{CompressedInstruction, Instruction, Isa, Reg, is_compressed};
+use rv_isa::{Base, CompressedInstruction, Instruction, Isa, Reg, is_compressed};
 use serde::Serialize;
 
 use crate::exec::{Decoded, Operation, Placement, access_memory};
@@ -11,6 +11,7 @@ use crate::processor::{DataAccess, Halt, RegisterWrite, Retired, Trap};
 use crate::state::{ArchState, Registers};
 use crate::syscall::{EcallEffect, ecall};
 use crate::view::{Forwarded, Progress, Slot, SlotState, Stage};
+use crate::xlen;
 
 /// Registro de segmentación del que EX ha tomado un operando en vez del valor leído en ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -35,7 +36,7 @@ pub(crate) enum Latch<T> {
 /// para saber dónde buscar la siguiente: con C, mira solo los dos bits bajos (ADR 0007).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Fetched {
-    pub(crate) pc: u32,
+    pub(crate) pc: u64,
     pub(crate) word: u32,
     pub(crate) length: u32,
     pub(crate) isa: Isa,
@@ -43,8 +44,8 @@ pub(crate) struct Fetched {
 
 impl Fetched {
     /// Dirección de la instrucción de detrás si no hay salto: lo que predice IF.
-    pub(crate) fn fallthrough(&self) -> u32 {
-        self.pc.wrapping_add(self.length)
+    pub(crate) fn fallthrough(&self) -> u64 {
+        xlen::truncate(self.isa.base, self.pc.wrapping_add(u64::from(self.length)))
     }
 }
 
@@ -52,18 +53,19 @@ impl Fetched {
 /// ID los operandos, EX `next_pc`, el resultado y la dirección, y MEM el valor cargado.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Uop {
-    pub(crate) pc: u32,
+    pub(crate) pc: u64,
     pub(crate) word: u32,
     /// Lo que se ejecuta: en una comprimida, su expansión.
     pub(crate) instruction: Instruction,
     pub(crate) compressed: Option<CompressedInstruction>,
     pub(crate) alignment: u32,
+    pub(crate) base: Base,
     pub(crate) operation: Operation,
-    pub(crate) rs1: u32,
-    pub(crate) rs2: u32,
-    pub(crate) next_pc: u32,
-    pub(crate) result: Option<u32>,
-    pub(crate) address: Option<u32>,
+    pub(crate) rs1: u64,
+    pub(crate) rs2: u64,
+    pub(crate) next_pc: u64,
+    pub(crate) result: Option<u64>,
+    pub(crate) address: Option<u64>,
     pub(crate) data_access: Option<DataAccess>,
 }
 
@@ -91,12 +93,13 @@ impl Uop {
             pc: self.pc,
             length: self.length(),
             alignment: self.alignment,
+            base: self.base,
         }
     }
 
     /// `pc` que IF supuso detrás de esta instrucción: si EX calcula otro, hay que vaciar.
-    pub(crate) fn fallthrough(&self) -> u32 {
-        self.pc.wrapping_add(self.length())
+    pub(crate) fn fallthrough(&self) -> u64 {
+        xlen::truncate(self.base, self.pc.wrapping_add(u64::from(self.length())))
     }
 }
 
@@ -164,7 +167,7 @@ impl Latch<Uop> {
 
     /// Valor que puede adelantar a EX si escribe `reg`: `Some(None)` si lo escribe pero aún no
     /// lo tiene (una carga antes de MEM), `None` si no lo escribe.
-    pub(crate) fn produces(&self, reg: Reg) -> Option<Option<u32>> {
+    pub(crate) fn produces(&self, reg: Reg) -> Option<Option<u64>> {
         if self.destination() != Some(reg) {
             return None;
         }
@@ -184,7 +187,7 @@ pub(crate) enum WriteBack {
 /// IF: busca la instrucción de `pc`, de 2 o 4 bytes según la ISA. Un fallo de búsqueda puede
 /// ser de un camino que un salto anterior aún va a vaciar, así que no para nada hasta llegar a
 /// WB.
-pub(crate) fn fetch(memory: &Memory, pc: u32, isa: Isa) -> Latch<Fetched> {
+pub(crate) fn fetch(memory: &Memory, pc: u64, isa: Isa) -> Latch<Fetched> {
     match memory.fetch_instruction(pc, isa) {
         Ok(word) => Latch::Holds(Fetched {
             pc,
@@ -232,6 +235,7 @@ pub(crate) fn decode(fetched: Latch<Fetched>, registers: &Registers) -> Latch<Uo
         instruction,
         compressed: decoded.compressed,
         alignment: fetched.isa.instruction_alignment(),
+        base: fetched.isa.base,
         operation,
         rs1: registers.read(instruction.rs1),
         rs2: registers.read(instruction.rs2),

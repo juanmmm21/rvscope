@@ -78,6 +78,9 @@ mod tests {
     use super::*;
     use crate::memory::{MemoryError, Width};
 
+    const LEDS: u64 = LEDS_ADDRESS as u64;
+    const SWITCHES: u64 = SWITCHES_ADDRESS as u64;
+
     fn memory() -> Memory {
         Memory::with_program(&rv_asm::assemble("nop\n").unwrap()).unwrap()
     }
@@ -85,11 +88,9 @@ mod tests {
     #[test]
     fn leds_read_the_low_half_of_their_word() {
         let mut memory = memory();
-        memory
-            .store(LEDS_ADDRESS, Width::Word, 0xabcd_8001)
-            .unwrap();
+        memory.store(LEDS, Width::Word, 0xabcd_8001).unwrap();
         assert_eq!(devices_state(&memory).leds, 0x8001);
-        assert_eq!(memory.load(LEDS_ADDRESS, Width::Word).unwrap(), 0xabcd_8001);
+        assert_eq!(memory.load(LEDS, Width::Word).unwrap(), 0xabcd_8001);
     }
 
     #[test]
@@ -97,32 +98,32 @@ mod tests {
         let mut memory = memory();
         set_switches(&mut memory, 0x00f5);
         assert_eq!(devices_state(&memory).switches, 0x00f5);
-        assert_eq!(memory.load(SWITCHES_ADDRESS, Width::Word).unwrap(), 0x00f5);
-        assert_eq!(memory.load(SWITCHES_ADDRESS + 1, Width::Byte).unwrap(), 0);
+        assert_eq!(memory.load(SWITCHES, Width::Word).unwrap(), 0x00f5);
+        assert_eq!(memory.load(SWITCHES + 1, Width::Byte).unwrap(), 0);
         for (address, width) in [
-            (SWITCHES_ADDRESS, Width::Word),
-            (SWITCHES_ADDRESS + 2, Width::Half),
-            (SWITCHES_ADDRESS + 3, Width::Byte),
+            (SWITCHES, Width::Word),
+            (SWITCHES + 2, Width::Half),
+            (SWITCHES + 3, Width::Byte),
         ] {
             let error = memory.store(address, width, 0).unwrap_err();
             assert_eq!(error, MemoryError::ReadOnlyDevice { address });
         }
         assert_eq!(
             memory
-                .store(SWITCHES_ADDRESS, Width::Word, 0)
+                .store(SWITCHES, Width::Word, 0)
                 .unwrap_err()
                 .to_string(),
             "no se puede escribir en 0xffff0004: los interruptores son de solo lectura"
         );
-        assert!(memory.store(LEDS_ADDRESS + 3, Width::Byte, 1).is_ok());
-        assert!(memory.store(SWITCHES_ADDRESS + 4, Width::Word, 1).is_ok());
+        assert!(memory.store(LEDS + 3, Width::Byte, 1).is_ok());
+        assert!(memory.store(SWITCHES + 4, Width::Word, 1).is_ok());
         assert_eq!(devices_state(&memory).switches, 0x00f5);
     }
 
     #[test]
     fn display_is_converted_to_opaque_rgba() {
         let mut memory = memory();
-        let pixel = |x: u32, y: u32| DISPLAY_ADDRESS + 4 * (DISPLAY_WIDTH * y + x);
+        let pixel = |x: u32, y: u32| u64::from(DISPLAY_ADDRESS + 4 * (DISPLAY_WIDTH * y + x));
         memory.store(pixel(0, 0), Width::Word, 0xff12_3456).unwrap();
         memory
             .store(pixel(31, 31), Width::Word, 0x00c4_f27e)
@@ -131,6 +132,28 @@ mod tests {
         assert_eq!(rgba.len(), (DISPLAY_WIDTH * DISPLAY_HEIGHT * 4) as usize);
         assert_eq!(rgba[..8], [0x12, 0x34, 0x56, 0xff, 0, 0, 0, 0xff]);
         assert_eq!(rgba[rgba.len() - 4..], [0xc4, 0xf2, 0x7e, 0xff]);
+    }
+
+    // En RV64 los periféricos están en la extensión de signo de sus direcciones (ADR 0007).
+    #[test]
+    fn rv64_programs_reach_the_devices_at_the_sign_extended_addresses() {
+        let program =
+            rv_asm::assemble_with_isa("nop\n", rv_asm::Layout::default(), rv_isa::Isa::RV64IM)
+                .unwrap();
+        let mut memory = Memory::with_program(&program).unwrap();
+        let leds = crate::xlen::virtual_address(rv_isa::Base::Rv64, LEDS_ADDRESS);
+        assert_eq!(leds, 0xffff_ffff_ffff_0000);
+        memory.store(leds, Width::Word, 0x8001).unwrap();
+        assert_eq!(devices_state(&memory).leds, 0x8001);
+        let switches = leds + 4;
+        assert_eq!(
+            memory.store(switches, Width::Word, 0),
+            Err(MemoryError::ReadOnlyDevice { address: switches })
+        );
+        assert!(matches!(
+            memory.load(u64::from(LEDS_ADDRESS), Width::Word),
+            Err(MemoryError::Unmapped { .. })
+        ));
     }
 
     #[test]

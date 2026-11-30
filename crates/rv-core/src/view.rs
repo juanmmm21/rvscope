@@ -87,8 +87,7 @@ impl Control {
             | Operation::Jal
             | Operation::Fence
             | Operation::Ecall
-            | Operation::Ebreak
-            | Operation::Rv64Only => (false, false),
+            | Operation::Ebreak => (false, false),
         };
         let alu_source = match operation {
             Operation::Alu(_, source) => Some(source),
@@ -98,11 +97,7 @@ impl Control {
             | Operation::Jalr
             | Operation::Load(_)
             | Operation::Store(_) => Some(AluSource::Immediate),
-            Operation::Jal
-            | Operation::Fence
-            | Operation::Ecall
-            | Operation::Ebreak
-            | Operation::Rv64Only => None,
+            Operation::Jal | Operation::Fence | Operation::Ecall | Operation::Ebreak => None,
         };
         let write_source = match operation {
             Operation::Alu(..) | Operation::Lui | Operation::Auipc => Some(WriteSource::Alu),
@@ -112,8 +107,7 @@ impl Control {
             | Operation::Store(_)
             | Operation::Fence
             | Operation::Ecall
-            | Operation::Ebreak
-            | Operation::Rv64Only => None,
+            | Operation::Ebreak => None,
         };
         Control {
             operation,
@@ -134,7 +128,7 @@ impl Control {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Operand {
     pub reg: Reg,
-    pub value: u32,
+    pub value: u64,
     pub bypass: Option<Bypass>,
     pub bypass_lane: Option<u8>,
 }
@@ -159,7 +153,7 @@ pub enum SlotState {
 /// instrucción aún no tiene en esa etapa valen `None` (en ID todavía no hay resultado).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Slot {
-    pub pc: u32,
+    pub pc: u64,
     /// `None` si la búsqueda falló o la instrucción viaja ya como un fallo sin su palabra.
     pub word: Option<u32>,
     /// Lo que se ejecuta: en una comprimida, su expansión.
@@ -174,9 +168,9 @@ pub struct Slot {
     pub rs1: Option<Operand>,
     pub rs2: Option<Operand>,
     /// Lo que se escribirá en `rd`: salida de la ALU, enlace o, tras MEM, lo cargado.
-    pub result: Option<u32>,
-    pub next_pc: Option<u32>,
-    pub address: Option<u32>,
+    pub result: Option<u64>,
+    pub next_pc: Option<u64>,
+    pub address: Option<u64>,
     pub data_access: Option<DataAccess>,
     /// Solo en la etapa donde se retira.
     pub register_write: Option<RegisterWrite>,
@@ -186,7 +180,7 @@ pub struct Slot {
 
 impl Slot {
     /// Hueco con solo lo que se sabe de una instrucción recién buscada.
-    pub(crate) fn fetched(pc: u32, word: u32, isa: Isa, state: SlotState) -> Slot {
+    pub(crate) fn fetched(pc: u64, word: u32, isa: Isa, state: SlotState) -> Slot {
         let decoded = Decoded::decode(word, isa).ok();
         Slot {
             word: Some(word),
@@ -204,7 +198,7 @@ impl Slot {
     }
 
     /// Instrucción que viaja como un fallo: solo se conservan su `pc` y la excepción.
-    pub(crate) fn fault(pc: u32, trap: Trap, state: SlotState) -> Slot {
+    pub(crate) fn fault(pc: u64, trap: Trap, state: SlotState) -> Slot {
         Slot {
             trap: Some(trap),
             ..Slot::bare(pc, state)
@@ -226,7 +220,7 @@ impl Slot {
         } else {
             [None; 2]
         };
-        let operand = |reads: bool, reg: Reg, value: u32, forwarded: Option<Forwarded>| {
+        let operand = |reads: bool, reg: Reg, value: u64, forwarded: Option<Forwarded>| {
             reads.then_some(Operand {
                 reg,
                 value,
@@ -261,7 +255,7 @@ impl Slot {
         }
     }
 
-    fn bare(pc: u32, state: SlotState) -> Slot {
+    fn bare(pc: u64, state: SlotState) -> Slot {
         Slot {
             pc,
             word: None,
@@ -291,15 +285,15 @@ impl Slot {
 /// Lo que se sabe de una instrucción decodificada hasta su etapa actual.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Progress {
-    pub(crate) pc: u32,
+    pub(crate) pc: u64,
     pub(crate) word: u32,
     pub(crate) instruction: Instruction,
     pub(crate) compressed: Option<CompressedInstruction>,
     /// `rs1` y `rs2`: leídos en ID y, desde EX, ya adelantados.
-    pub(crate) operands: [u32; 2],
-    pub(crate) next_pc: u32,
-    pub(crate) result: Option<u32>,
-    pub(crate) address: Option<u32>,
+    pub(crate) operands: [u64; 2],
+    pub(crate) next_pc: u64,
+    pub(crate) result: Option<u64>,
+    pub(crate) address: Option<u64>,
     pub(crate) data_access: Option<DataAccess>,
 }
 

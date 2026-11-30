@@ -40,7 +40,7 @@ pub struct FiveStage {
     halt: Option<Halt>,
     awaiting_input: bool,
     /// `pc` de búsqueda; el arquitectónico es `state.pc`, que avanza al retirar.
-    fetch_pc: u32,
+    fetch_pc: u64,
     if_id: Latch<Fetched>,
     id_ex: Latch<Uop>,
     ex_mem: Latch<Uop>,
@@ -100,7 +100,7 @@ impl FiveStage {
     /// Valor de `reg` para EX: el de la instrucción más reciente de las dos que van delante y
     /// lo escriben, o `read` (lo leído en ID) si ninguna lo hace. La de EX/MEM nunca es una
     /// carga sin valor: la burbuja de carga-uso lo impide.
-    fn forward(&self, reg: Reg, read: u32) -> (u32, Option<Bypass>) {
+    fn forward(&self, reg: Reg, read: u64) -> (u64, Option<Bypass>) {
         if self.hazards != Hazards::Forward {
             return (read, None);
         }
@@ -143,7 +143,7 @@ impl FiveStage {
     /// EX: adelanta los operandos si hace falta, la ALU y la decisión de salto. Devuelve
     /// también de dónde vino cada operando y el destino si hay que vaciar. Los registros de
     /// segmentación de delante son los del principio del ciclo: aún no se han desplazado.
-    fn execute_stage(&self) -> (Latch<Uop>, [Option<Bypass>; 2], Option<u32>) {
+    fn execute_stage(&self) -> (Latch<Uop>, [Option<Bypass>; 2], Option<u64>) {
         let Latch::Holds(mut uop) = self.id_ex else {
             return (self.id_ex, [None; 2], None);
         };
@@ -356,7 +356,7 @@ mod tests {
     }
 
     /// `pc` de lo que hay en cada etapa (IF, ID, EX, MEM, WB) según la vista.
-    fn pcs(cpu: &FiveStage) -> [Option<u32>; 5] {
+    fn pcs(cpu: &FiveStage) -> [Option<u64>; 5] {
         let stages = &cpu.view().stages;
         std::array::from_fn(|stage| stages[stage].lanes[0].map(|slot| slot.pc))
     }
@@ -376,7 +376,7 @@ mod tests {
         FiveStage::new(&program(source), Hazards::Stall).unwrap()
     }
 
-    fn read(cpu: &impl Processor, name: &str) -> u32 {
+    fn read(cpu: &impl Processor, name: &str) -> u64 {
         cpu.state().registers.read(Reg::parse(name).unwrap())
     }
 

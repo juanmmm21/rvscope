@@ -44,7 +44,7 @@ pub struct TraceCell {
 pub struct TraceRow {
     /// Orden de búsqueda; crece con cada instrucción nueva.
     pub id: u64,
-    pub pc: u32,
+    pub pc: u64,
     pub word: Option<u32>,
     pub cells: Vec<TraceCell>,
 }
@@ -199,7 +199,7 @@ mod tests {
     use crate::view::StageView;
     use rv_isa::Isa;
 
-    fn slot(pc: u32, state: SlotState) -> Option<Slot> {
+    fn slot(pc: u64, state: SlotState) -> Option<Slot> {
         Some(Slot::fetched(pc, 0x0000_0013, Isa::RV32IM, state))
     }
 
@@ -358,7 +358,7 @@ mod tests {
             cycle
                 .checked_sub(depth)
                 .filter(|&fetched| fetched >= 1)
-                .and_then(|fetched| slot(u32::try_from(fetched * 4).ok()?, Active))
+                .and_then(|fetched| slot(fetched * 4, Active))
         });
         view(cycle, slots)
     }
@@ -399,7 +399,7 @@ mod tests {
             3,
             &view(3, [slot(8, Active), slot(4, Active), None, None, None]),
         );
-        let pcs: Vec<u32> = trace.rows().map(|row| row.pc).collect();
+        let pcs: Vec<u64> = trace.rows().map(|row| row.pc).collect();
         assert_eq!(pcs, [0, 4, 8]);
     }
 
@@ -408,7 +408,7 @@ mod tests {
         let mut trace = PipelineTrace::new(8);
         trace.record(1, &view(1, [slot(0, Active), None, None, None, None]));
         trace.record(2, &view(2, [None, slot(12, Active), None, None, None]));
-        let pcs: Vec<u32> = trace.rows().map(|row| row.pc).collect();
+        let pcs: Vec<u64> = trace.rows().map(|row| row.pc).collect();
         assert_eq!(pcs, [0, 12]);
     }
 }

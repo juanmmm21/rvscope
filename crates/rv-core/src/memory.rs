@@ -1,14 +1,17 @@
-//! Memoria little-endian dispersa con accesos de 1, 2 y 4 bytes comprobados contra el mapa.
+//! Memoria little-endian dispersa con accesos de 1, 2, 4 y 8 bytes comprobados contra el mapa.
+//! Por dentro el espacio es de 32 bits en las dos bases; lo que pide el programa es una dirección
+//! del ancho de la base que se traduce con [`crate::xlen::physical`].
 
 use std::collections::BTreeMap;
 
 use rv_asm::Program;
-use rv_isa::{Isa, is_compressed};
+use rv_isa::{Base, Isa, is_compressed};
 use serde::Serialize;
 use thiserror::Error;
 
 use crate::devices::touches_switches;
 use crate::map::{MapError, MemoryMap, SegmentKind};
+use crate::xlen;
 
 /// Las páginas solo existen cuando se escriben: un programa pequeño con la pila en 0x7fff_fff0
 /// no reserva 2 GiB, y clonar la memoria para las instantáneas del paso atrás sale barato.
@@ -24,6 +27,8 @@ pub enum Width {
     Byte,
     Half,
     Word,
+    /// Solo RV64 (`ld`, `sd`).
+    Double,
 }
 
 impl Width {
@@ -32,6 +37,7 @@ impl Width {
             Width::Byte => 1,
             Width::Half => 2,
             Width::Word => 4,
+            Width::Double => 8,
         }
     }
 
@@ -40,6 +46,7 @@ impl Width {
             Width::Byte => "byte",
             Width::Half => "media palabra",
             Width::Word => "palabra",
+            Width::Double => "doble palabra",
         }
     }
 }
@@ -69,13 +76,13 @@ pub enum MemoryError {
         "no se puede {access} en 0x{address:08x}: no pertenece a ningún segmento",
         access = .access.name()
     )]
-    Unmapped { address: u32, access: AccessKind },
+    Unmapped { address: u64, access: AccessKind },
     #[error(
         "no se puede {access} en 0x{address:08x}: una {width} debe estar alineada a {align} bytes",
         access = .access.name(), width = .width.name(), align = .width.bytes()
     )]
     Misaligned {
-        address: u32,
+        address: u64,
         width: Width,
         access: AccessKind,
     },
@@ -84,16 +91,16 @@ pub enum MemoryError {
         access = .access.name(), segment = .segment.name()
     )]
     PermissionDenied {
-        address: u32,
+        address: u64,
         access: AccessKind,
         segment: SegmentKind,
     },
     #[error("no se puede escribir en 0x{address:08x}: los interruptores son de solo lectura")]
-    ReadOnlyDevice { address: u32 },
+    ReadOnlyDevice { address: u64 },
 }
 
 impl MemoryError {
-    pub fn address(&self) -> u32 {
+    pub fn address(&self) -> u64 {
         match *self {
             MemoryError::Unmapped { address, .. }
             | MemoryError::Misaligned { address, .. }
@@ -106,21 +113,29 @@ impl MemoryError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Memory {
     map: MemoryMap,
+    /// Dice cómo se traducen las direcciones que pide el programa.
+    base: Base,
     pages: BTreeMap<u32, Page>,
 }
 
 impl Memory {
-    /// Memoria vacía (todo a cero) con el mapa dado.
+    /// Memoria vacía (todo a cero) con el mapa dado, para programas de RV32.
     pub fn new(map: MemoryMap) -> Memory {
+        Memory::for_base(map, Base::Rv32)
+    }
+
+    /// Memoria vacía con el mapa dado y las direcciones de la base `base`.
+    pub fn for_base(map: MemoryMap, base: Base) -> Memory {
         Memory {
             map,
+            base,
             pages: BTreeMap::new(),
         }
     }
 
     /// Memoria con el mapa por defecto y los segmentos del programa ya copiados.
     pub fn with_program(program: &Program) -> Result<Memory, MapError> {
-        let mut memory = Memory::new(MemoryMap::for_program(program)?);
+        let mut memory = Memory::for_base(MemoryMap::for_program(program)?, program.isa.base);
         memory.poke(program.text.base, &program.text.bytes);
         memory.poke(program.data.base, &program.data.bytes);
         Ok(memory)
@@ -130,43 +145,48 @@ impl Memory {
         &self.map
     }
 
+    pub fn base(&self) -> Base {
+        self.base
+    }
+
     /// Lee la instrucción de `address`: alineada a 4 y en un segmento ejecutable.
-    pub fn fetch(&self, address: u32) -> Result<u32, MemoryError> {
-        self.check(address, Width::Word, AccessKind::Fetch)?;
-        Ok(self.read_raw(address, Width::Word))
+    pub fn fetch(&self, address: u64) -> Result<u32, MemoryError> {
+        let physical = self.check(address, Width::Word, AccessKind::Fetch)?;
+        Ok(self.read_raw(physical, Width::Word) as u32)
     }
 
     /// Lee los bits de la instrucción de `address` según la ISA. Sin C es una palabra alineada a
     /// 4; con C se lee la media palabra de `address` (alineada a 2) y, si no es comprimida, la
     /// siguiente, porque una instrucción de 32 bits puede empezar en `pc % 4 == 2` y cruzar el
     /// final de una página o del código. Una comprimida vuelve en los 16 bits bajos.
-    pub fn fetch_instruction(&self, address: u32, isa: Isa) -> Result<u32, MemoryError> {
+    pub fn fetch_instruction(&self, address: u64, isa: Isa) -> Result<u32, MemoryError> {
         if !isa.compressed {
             return self.fetch(address);
         }
-        self.check(address, Width::Half, AccessKind::Fetch)?;
-        let low = self.read_raw(address, Width::Half);
+        let physical = self.check(address, Width::Half, AccessKind::Fetch)?;
+        let low = self.read_raw(physical, Width::Half) as u32;
         if is_compressed(low as u16) {
             return Ok(low);
         }
-        let next = address.wrapping_add(2);
-        self.check(next, Width::Half, AccessKind::Fetch)?;
-        Ok(low | (self.read_raw(next, Width::Half) << 16))
+        let next = xlen::truncate(self.base, address.wrapping_add(2));
+        let physical = self.check(next, Width::Half, AccessKind::Fetch)?;
+        Ok(low | ((self.read_raw(physical, Width::Half) as u32) << 16))
     }
 
-    /// Lectura de datos extendida con ceros; extender el signo (`lb`, `lh`) es cosa del procesador.
-    pub fn load(&self, address: u32, width: Width) -> Result<u32, MemoryError> {
-        self.check(address, width, AccessKind::Load)?;
-        Ok(self.read_raw(address, width))
+    /// Lectura de datos extendida con ceros; extender el signo (`lb`, `lh`, `lw` en RV64) es cosa
+    /// del procesador.
+    pub fn load(&self, address: u64, width: Width) -> Result<u64, MemoryError> {
+        let physical = self.check(address, width, AccessKind::Load)?;
+        Ok(self.read_raw(physical, width))
     }
 
     /// Escribe los `width` bytes bajos de `value`.
-    pub fn store(&mut self, address: u32, width: Width, value: u32) -> Result<(), MemoryError> {
-        self.check(address, width, AccessKind::Store)?;
+    pub fn store(&mut self, address: u64, width: Width, value: u64) -> Result<(), MemoryError> {
+        let physical = self.check(address, width, AccessKind::Store)?;
         let bytes = value.to_le_bytes();
         let size = width.bytes() as usize;
         for (offset, byte) in bytes.iter().take(size).enumerate() {
-            self.write_byte(address.wrapping_add(offset as u32), *byte);
+            self.write_byte(physical.wrapping_add(offset as u32), *byte);
         }
         Ok(())
     }
@@ -194,24 +214,28 @@ impl Memory {
         }
     }
 
+    /// Comprueba el acceso y devuelve su dirección física. Los errores llevan la dirección tal
+    /// como la pidió el programa.
     pub(crate) fn check(
         &self,
-        address: u32,
+        address: u64,
         width: Width,
         access: AccessKind,
-    ) -> Result<(), MemoryError> {
+    ) -> Result<u32, MemoryError> {
         let size = width.bytes();
-        if address % size != 0 {
+        if address % u64::from(size) != 0 {
             return Err(MemoryError::Misaligned {
                 address,
                 width,
                 access,
             });
         }
+        let physical =
+            xlen::physical(self.base, address).ok_or(MemoryError::Unmapped { address, access })?;
         let region = self
             .map
-            .region_at(address)
-            .filter(|region| region.contains(address, size))
+            .region_at(physical)
+            .filter(|region| region.contains(physical, size))
             .ok_or(MemoryError::Unmapped { address, access })?;
         let allowed = match access {
             AccessKind::Fetch => region.permissions.execute,
@@ -223,12 +247,12 @@ impl Memory {
         if allowed
             && access == AccessKind::Store
             && region.kind == SegmentKind::Io
-            && touches_switches(address, size)
+            && touches_switches(physical, size)
         {
             return Err(MemoryError::ReadOnlyDevice { address });
         }
         if allowed {
-            Ok(())
+            Ok(physical)
         } else {
             Err(MemoryError::PermissionDenied {
                 address,
@@ -238,13 +262,13 @@ impl Memory {
         }
     }
 
-    fn read_raw(&self, address: u32, width: Width) -> u32 {
-        let mut bytes = [0u8; 4];
+    fn read_raw(&self, address: u32, width: Width) -> u64 {
+        let mut bytes = [0u8; 8];
         let size = width.bytes() as usize;
         for (offset, byte) in bytes.iter_mut().take(size).enumerate() {
             *byte = self.read_byte(address.wrapping_add(offset as u32));
         }
-        u32::from_le_bytes(bytes)
+        u64::from_le_bytes(bytes)
     }
 
     fn read_byte(&self, address: u32) -> u8 {
@@ -306,11 +330,16 @@ mod tests {
     #[test]
     fn stack_and_io_are_writable() {
         let mut memory = memory("nop\n");
-        memory.store(INITIAL_SP - 4, Width::Word, 42).unwrap();
-        assert_eq!(memory.load(INITIAL_SP - 4, Width::Word).unwrap(), 42);
+        memory
+            .store(u64::from(INITIAL_SP) - 4, Width::Word, 42)
+            .unwrap();
+        assert_eq!(
+            memory.load(u64::from(INITIAL_SP) - 4, Width::Word).unwrap(),
+            42
+        );
         memory.store(0xffff_fffc, Width::Word, 7).unwrap();
         assert_eq!(memory.load(0xffff_fffc, Width::Word).unwrap(), 7);
-        assert_eq!(memory.load(IO_BASE, Width::Byte).unwrap(), 0);
+        assert_eq!(memory.load(u64::from(IO_BASE), Width::Byte).unwrap(), 0);
     }
 
     #[test]

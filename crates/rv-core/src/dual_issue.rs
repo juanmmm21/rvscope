@@ -29,7 +29,7 @@ pub struct DualIssue {
     halt: Option<Halt>,
     awaiting_input: bool,
     /// `pc` de la siguiente búsqueda: el de detrás de lo último que hay en IF/ID.
-    fetch_pc: u32,
+    fetch_pc: u64,
     /// Ventana de búsqueda: instrucciones consecutivas, la más antigua en la vía 0.
     if_id: Lanes<Fetched>,
     id_ex: Lanes<Uop>,
@@ -83,7 +83,7 @@ impl DualIssue {
 
     /// Valor de `reg` para EX: el de la instrucción más reciente de las que van delante y lo
     /// escriben (de EX/MEM a MEM/WB y, dentro de cada uno, la vía 1 antes que la 0), o `read`.
-    fn forward(&self, reg: Reg, read: u32) -> (u32, Option<Forwarded>) {
+    fn forward(&self, reg: Reg, read: u64) -> (u64, Option<Forwarded>) {
         let sources = [
             (&self.ex_mem[1], (Bypass::ExMem, 1)),
             (&self.ex_mem[0], (Bypass::ExMem, 0)),
@@ -102,7 +102,7 @@ impl DualIssue {
     }
 
     /// EX de una vía. Devuelve también de dónde vino cada operando y el destino si salta.
-    fn execute_lane(&self, latch: Latch<Uop>) -> (Latch<Uop>, [Option<Forwarded>; 2], Option<u32>) {
+    fn execute_lane(&self, latch: Latch<Uop>) -> (Latch<Uop>, [Option<Forwarded>; 2], Option<u64>) {
         let Latch::Holds(mut uop) = latch else {
             return (latch, [None; 2], None);
         };
@@ -420,7 +420,7 @@ mod tests {
     }
 
     /// `pc` de lo que hay en cada etapa (IF, ID, EX, MEM, WB) y vía según la vista.
-    fn pcs(cpu: &DualIssue) -> [[Option<u32>; 2]; 5] {
+    fn pcs(cpu: &DualIssue) -> [[Option<u64>; 2]; 5] {
         let stages = &cpu.view().stages;
         std::array::from_fn(|stage| {
             std::array::from_fn(|lane| stages[stage].lanes[lane].map(|slot| slot.pc))
@@ -443,7 +443,7 @@ mod tests {
         DualIssue::new(&program(source)).unwrap()
     }
 
-    fn read(cpu: &impl Processor, name: &str) -> u32 {
+    fn read(cpu: &impl Processor, name: &str) -> u64 {
         cpu.state().registers.read(Reg::parse(name).unwrap())
     }
 
@@ -475,7 +475,7 @@ mod tests {
     }
 
     /// Lo que entró en EX cada ciclo (vía 0, vía 1), sin los ciclos en que no entró nada.
-    fn executed(source: &str) -> Vec<[Option<u32>; 2]> {
+    fn executed(source: &str) -> Vec<[Option<u64>; 2]> {
         let mut cpu = boot(source);
         // Sin entrada, una `ecall` de lectura para en vez de esperar.
         cpu.console_mut().close_input();
@@ -510,7 +510,7 @@ mod tests {
         );
         let mut cpu2 = boot(&source);
         let per_cycle = cycles(&mut cpu2);
-        let pcs: Vec<u32> = per_cycle[4].iter().map(|entry| entry.pc).collect();
+        let pcs: Vec<u64> = per_cycle[4].iter().map(|entry| entry.pc).collect();
         assert_eq!(pcs, [0, 4], "el quinto ciclo retira el primer par");
         assert!(per_cycle.iter().all(|retired| retired.len() <= 2));
         cpu.run(10);

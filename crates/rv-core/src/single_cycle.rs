@@ -20,7 +20,9 @@ pub struct SingleCycle {
     awaiting_input: bool,
 }
 
-/// Lo que deja un ciclo que no ha fallado.
+/// Lo que deja un ciclo que no ha fallado. Es un valor de paso que nunca se guarda, así que no
+/// compensa meter en una caja la variante grande.
+#[allow(clippy::large_enum_variant)]
 enum Executed {
     Retired {
         retired: Retired,
@@ -218,7 +220,7 @@ mod tests {
         Reg::parse(name).unwrap()
     }
 
-    fn read(cpu: &SingleCycle, name: &str) -> u32 {
+    fn read(cpu: &SingleCycle, name: &str) -> u64 {
         cpu.state().registers.read(reg(name))
     }
 
@@ -376,7 +378,7 @@ mod tests {
             })
         ));
         assert_eq!(read(&cpu, "a0"), 720);
-        assert_eq!(read(&cpu, "sp"), crate::map::INITIAL_SP);
+        assert_eq!(read(&cpu, "sp"), u64::from(crate::map::INITIAL_SP));
     }
 
     #[test]

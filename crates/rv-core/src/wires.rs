@@ -6,10 +6,12 @@
 //! de memoria y el destino de `jalr`, y compara en los saltos condicionales; un sumador aparte
 //! calcula `pc + inmediato` para `jal` y los saltos condicionales.
 
+use rv_isa::Base;
 use serde::Serialize;
 
 use crate::exec::{AluOp, AluSource, BranchCond, Operation};
 use crate::view::Slot;
+use crate::xlen;
 
 /// Primer operando de la ALU.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -35,9 +37,9 @@ pub struct AluWires {
     pub function: AluFunction,
     pub a_source: AluInput,
     pub b_source: AluSource,
-    pub a: u32,
-    pub b: u32,
-    pub out: u32,
+    pub a: u64,
+    pub b: u64,
+    pub out: u64,
 }
 
 /// De dónde sale el siguiente `pc`.
@@ -59,24 +61,25 @@ pub struct Wires {
     /// Lo que suma el sumador de la búsqueda: 4, o 2 en una comprimida (ADR 0007).
     pub length: u32,
     /// `pc + length`: lo que sigue si no hay salto y el enlace de `jal`/`jalr`.
-    pub fallthrough: u32,
+    pub fallthrough: u64,
     /// Salida del generador de inmediatos; `None` si la instrucción no lleva inmediato.
-    pub immediate: Option<u32>,
+    pub immediate: Option<u64>,
     pub alu: Option<AluWires>,
     /// Salida del sumador de saltos, solo en `jal` y saltos condicionales.
-    pub target: Option<u32>,
+    pub target: Option<u64>,
     pub pc_source: Option<PcSource>,
 }
 
 impl Wires {
     /// Cables de lo que hay en `slot`; `None` si no hay palabra buscada (un fallo que viaja sin
     /// la instrucción). Recién buscada (IF) o sin decodificar solo se sabe `pc + length`: el
-    /// sumador de la búsqueda trabaja con cualquier palabra.
-    pub fn of(slot: &Slot) -> Option<Wires> {
+    /// sumador de la búsqueda trabaja con cualquier palabra. `base` da el ancho de los cables.
+    pub fn of(slot: &Slot, base: Base) -> Option<Wires> {
         slot.word?;
         let pc = slot.pc;
         let length = slot.length;
-        let fallthrough = pc.wrapping_add(length);
+        let wrap = |value: u64| xlen::truncate(base, value);
+        let fallthrough = wrap(pc.wrapping_add(u64::from(length)));
         let (Some(instruction), Some(control)) = (slot.instruction, slot.control) else {
             return Some(Wires {
                 length,
@@ -88,7 +91,7 @@ impl Wires {
             });
         };
         let operation = control.operation;
-        let imm = instruction.imm as u32;
+        let imm = xlen::immediate(base, instruction.imm);
         let immediate = match operation {
             Operation::Alu(_, AluSource::Register)
             | Operation::Fence
@@ -100,10 +103,10 @@ impl Wires {
         let rs1 = slot.rs1.map(|operand| operand.value);
         let rs2 = slot.rs2.map(|operand| operand.value);
         let alu = executed
-            .then(|| alu_wires(operation, pc, imm, rs1, rs2))
+            .then(|| alu_wires(operation, base, pc, imm, rs1, rs2))
             .flatten();
         let target = match operation {
-            Operation::Jal | Operation::Branch(_) if executed => Some(pc.wrapping_add(imm)),
+            Operation::Jal | Operation::Branch(_) if executed => Some(wrap(pc.wrapping_add(imm))),
             _ => None,
         };
         let pc_source = executed.then(|| match operation {
@@ -125,10 +128,11 @@ impl Wires {
 
 fn alu_wires(
     operation: Operation,
-    pc: u32,
-    imm: u32,
-    rs1: Option<u32>,
-    rs2: Option<u32>,
+    base: Base,
+    pc: u64,
+    imm: u64,
+    rs1: Option<u64>,
+    rs2: Option<u64>,
 ) -> Option<AluWires> {
     let arithmetic = |op: AluOp, a_source, a, b_source, b| AluWires {
         function: AluFunction::Arithmetic(op),
@@ -136,7 +140,7 @@ fn alu_wires(
         b_source,
         a,
         b,
-        out: op.apply(a, b),
+        out: op.apply(a, b, base),
     };
     let wires = match operation {
         Operation::Alu(op, AluSource::Register) => {
@@ -162,14 +166,10 @@ fn alu_wires(
                 b_source: AluSource::Register,
                 a,
                 b,
-                out: u32::from(cond.taken(a, b)),
+                out: u64::from(cond.taken(a, b, base)),
             }
         }
-        Operation::Jal
-        | Operation::Fence
-        | Operation::Ecall
-        | Operation::Ebreak
-        | Operation::Rv64Only => return None,
+        Operation::Jal | Operation::Fence | Operation::Ecall | Operation::Ebreak => return None,
     };
     Some(wires)
 }
@@ -181,7 +181,7 @@ mod tests {
     use crate::view::{Progress, SlotState, Stage};
     use rv_isa::{Instruction, Isa};
 
-    fn slot(source: &str, stage: Stage, operands: [u32; 2], next_pc: u32) -> Slot {
+    fn slot(source: &str, stage: Stage, operands: [u64; 2], next_pc: u64) -> Slot {
         let instruction: Instruction = rv_asm::assemble(source).unwrap().listing[0].instruction;
         let progress = Progress {
             pc: 0x100,
@@ -199,7 +199,11 @@ mod tests {
 
     #[test]
     fn register_operations_have_no_immediate() {
-        let wires = Wires::of(&slot("sub a0, a1, a2", Stage::Single, [9, 4], 0x104)).unwrap();
+        let wires = Wires::of(
+            &slot("sub a0, a1, a2", Stage::Single, [9, 4], 0x104),
+            Base::Rv32,
+        )
+        .unwrap();
         assert_eq!(wires.immediate, None);
         let alu = wires.alu.unwrap();
         assert_eq!((alu.a, alu.b, alu.out), (9, 4, 5));
@@ -210,10 +214,14 @@ mod tests {
 
     #[test]
     fn upper_immediates_go_through_the_alu() {
-        let lui = Wires::of(&slot("lui a0, 2", Stage::Single, [0, 0], 0x104)).unwrap();
+        let lui = Wires::of(&slot("lui a0, 2", Stage::Single, [0, 0], 0x104), Base::Rv32).unwrap();
         let alu = lui.alu.unwrap();
         assert_eq!((alu.a_source, alu.out), (AluInput::Zero, 0x2000));
-        let auipc = Wires::of(&slot("auipc a0, 1", Stage::Single, [0, 0], 0x104)).unwrap();
+        let auipc = Wires::of(
+            &slot("auipc a0, 1", Stage::Single, [0, 0], 0x104),
+            Base::Rv32,
+        )
+        .unwrap();
         let alu = auipc.alu.unwrap();
         assert_eq!(
             (alu.a_source, alu.a, alu.out),
@@ -223,33 +231,52 @@ mod tests {
 
     #[test]
     fn branches_compare_in_the_alu_and_add_the_target_apart() {
-        let taken = Wires::of(&slot("blt a0, a1, 8", Stage::Ex, [u32::MAX, 1], 0x108)).unwrap();
+        let taken = Wires::of(
+            &slot("blt a0, a1, 8", Stage::Ex, [u64::from(u32::MAX), 1], 0x108),
+            Base::Rv32,
+        )
+        .unwrap();
         let alu = taken.alu.unwrap();
         assert_eq!(alu.function, AluFunction::Compare(BranchCond::Lt));
         assert_eq!(alu.out, 1);
         assert_eq!(taken.target, Some(0x108));
         assert_eq!(taken.pc_source, Some(PcSource::Target));
-        let not_taken =
-            Wires::of(&slot("bltu a0, a1, 8", Stage::Ex, [u32::MAX, 1], 0x104)).unwrap();
+        let not_taken = Wires::of(
+            &slot("bltu a0, a1, 8", Stage::Ex, [u64::from(u32::MAX), 1], 0x104),
+            Base::Rv32,
+        )
+        .unwrap();
         assert_eq!(not_taken.alu.unwrap().out, 0);
         assert_eq!(not_taken.pc_source, Some(PcSource::Sequential));
     }
 
     #[test]
     fn jumps_pick_their_next_pc() {
-        let jal = Wires::of(&slot("jal ra, 16", Stage::Single, [0, 0], 0x110)).unwrap();
+        let jal = Wires::of(
+            &slot("jal ra, 16", Stage::Single, [0, 0], 0x110),
+            Base::Rv32,
+        )
+        .unwrap();
         assert_eq!((jal.alu, jal.target), (None, Some(0x110)));
         assert_eq!(jal.pc_source, Some(PcSource::Target));
         assert_eq!((jal.length, jal.fallthrough), (4, 0x104));
-        let jalr = Wires::of(&slot("jalr ra, 3(a0)", Stage::Single, [0x200, 0], 0x204)).unwrap();
+        let jalr = Wires::of(
+            &slot("jalr ra, 3(a0)", Stage::Single, [0x200, 0], 0x204),
+            Base::Rv32,
+        )
+        .unwrap();
         assert_eq!(jalr.alu.unwrap().out, 0x203);
         assert_eq!(jalr.pc_source, Some(PcSource::Alu));
     }
 
     #[test]
     fn before_execution_only_the_immediate_is_known() {
-        let wires = Wires::of(&slot("addi a0, a1, -1", Stage::Id, [5, 0], 0x104)).unwrap();
-        assert_eq!(wires.immediate, Some(u32::MAX));
+        let wires = Wires::of(
+            &slot("addi a0, a1, -1", Stage::Id, [5, 0], 0x104),
+            Base::Rv32,
+        )
+        .unwrap();
+        assert_eq!(wires.immediate, Some(u64::from(u32::MAX)));
         assert_eq!((wires.alu, wires.pc_source), (None, None));
     }
 
@@ -260,8 +287,11 @@ mod tests {
             .encode()
             .unwrap();
         for word in [word, 0] {
-            let wires =
-                Wires::of(&Slot::fetched(0x100, word, Isa::RV32IM, SlotState::Active)).unwrap();
+            let wires = Wires::of(
+                &Slot::fetched(0x100, word, Isa::RV32IM, SlotState::Active),
+                Base::Rv32,
+            )
+            .unwrap();
             assert_eq!((wires.length, wires.fallthrough), (4, 0x104));
             assert_eq!(
                 (wires.immediate, wires.alu, wires.target),
@@ -270,7 +300,7 @@ mod tests {
             assert_eq!(wires.pc_source, None);
         }
         let fault = Slot::fault(0x100, Trap::Breakpoint, SlotState::Active);
-        assert_eq!(Wires::of(&fault), None);
+        assert_eq!(Wires::of(&fault, Base::Rv32), None);
     }
 
     #[test]
@@ -291,22 +321,47 @@ mod tests {
             data_access: None,
         };
         let decoded = Slot::decoded(Stage::Single, SlotState::Active, progress, [None; 2]);
-        let wires = Wires::of(&decoded).unwrap();
+        let wires = Wires::of(&decoded, Base::Rv32).unwrap();
         assert_eq!((wires.length, wires.fallthrough), (2, 0x102));
         assert_eq!(wires.alu.unwrap().out, 6);
         // En IF, con C, cuenta lo leído: la comprimida y también una media palabra ilegal.
         for word in [entry.word, 0] {
             let fetched = Slot::fetched(0x100, word, Isa::RV32IMC, SlotState::Active);
-            let wires = Wires::of(&fetched).unwrap();
+            let wires = Wires::of(&fetched, Base::Rv32).unwrap();
             assert_eq!((wires.length, wires.fallthrough), (2, 0x102));
         }
         let full = Slot::fetched(0x100, 0x0000_0013, Isa::RV32IMC, SlotState::Active);
-        assert_eq!(Wires::of(&full).unwrap().fallthrough, 0x104);
+        assert_eq!(Wires::of(&full, Base::Rv32).unwrap().fallthrough, 0x104);
+    }
+
+    #[test]
+    fn rv64_wires_carry_the_whole_register() {
+        let program =
+            rv_asm::assemble_with_isa("addiw a0, a1, -1", rv_asm::Layout::default(), Isa::RV64IM)
+                .unwrap();
+        let entry = &program.listing[0];
+        let progress = Progress {
+            pc: 0x100,
+            word: entry.word,
+            instruction: entry.instruction,
+            compressed: None,
+            operands: [0x1_0000_0000, 0],
+            next_pc: 0x104,
+            result: None,
+            address: None,
+            data_access: None,
+        };
+        let decoded = Slot::decoded(Stage::Single, SlotState::Active, progress, [None; 2]);
+        let wires = Wires::of(&decoded, Base::Rv64).unwrap();
+        assert_eq!(wires.immediate, Some(u64::MAX));
+        let alu = wires.alu.unwrap();
+        assert_eq!(alu.function, AluFunction::Arithmetic(AluOp::Addw));
+        assert_eq!((alu.a, alu.b, alu.out), (0x1_0000_0000, u64::MAX, u64::MAX));
     }
 
     #[test]
     fn system_instructions_use_no_alu() {
-        let wires = Wires::of(&slot("ecall", Stage::Single, [0, 0], 0x104)).unwrap();
+        let wires = Wires::of(&slot("ecall", Stage::Single, [0, 0], 0x104), Base::Rv32).unwrap();
         assert_eq!((wires.immediate, wires.alu), (None, None));
         assert_eq!(wires.pc_source, Some(PcSource::Sequential));
     }

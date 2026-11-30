@@ -3,12 +3,13 @@
 
 use std::collections::VecDeque;
 
-use rv_isa::Reg;
+use rv_isa::{Base, Reg};
 use serde::Serialize;
 
 use crate::memory::{AccessKind, Width};
 use crate::processor::{RegisterWrite, Trap};
 use crate::state::ArchState;
+use crate::xlen;
 
 /// Consola del programa: lo que ha escrito y la entrada que aún no ha leído. Todo en bytes
 /// para que imprimir una cadena UTF-8 carácter a carácter dé el mismo texto que de golpe.
@@ -215,9 +216,12 @@ pub const SYSCALLS: &[SyscallInfo] = &[
 /// Atiende la `ecall` con el estado actual. Si falla o espera entrada, el estado queda intacto;
 /// el `pc` lo avanza quien llama.
 pub fn ecall(state: &mut ArchState) -> Result<EcallEffect, Trap> {
+    let base = state.isa.base;
     let number = state.registers.read(Reg::A7);
     let a0 = state.registers.read(Reg::A0);
     let a1 = state.registers.read(Reg::A1);
+    // Los servicios trabajan en el ancho de la base: en RV64 imprimen y leen enteros de 64 bits.
+    let digits = base.xlen() as usize;
     let print = |state: &mut ArchState, text: String| {
         state.console.output.extend(text.as_bytes());
         EcallEffect::Continue {
@@ -225,7 +229,7 @@ pub fn ecall(state: &mut ArchState) -> Result<EcallEffect, Trap> {
         }
     };
     match number {
-        1 => Ok(print(state, (a0 as i32).to_string())),
+        1 => Ok(print(state, xlen::signed(base, a0).to_string())),
         4 => {
             let text = read_c_string(state, a0)?;
             state.console.output.extend(text);
@@ -239,11 +243,11 @@ pub fn ecall(state: &mut ArchState) -> Result<EcallEffect, Trap> {
                 register_write: None,
             })
         }
-        34 => Ok(print(state, format!("0x{a0:08x}"))),
-        35 => Ok(print(state, format!("{a0:032b}"))),
+        34 => Ok(print(state, format!("0x{a0:0width$x}", width = digits / 4))),
+        35 => Ok(print(state, format!("{a0:0digits$b}"))),
         36 => Ok(print(state, a0.to_string())),
         5 => read_int(state),
-        8 => read_string(state, a0, a1 as i32),
+        8 => read_string(state, a0, xlen::signed(base, a1)),
         12 => read_char(state),
         10 => Ok(EcallEffect::Exit { code: 0 }),
         17 | 93 => Ok(EcallEffect::Exit { code: a0 as i32 }),
@@ -253,7 +257,7 @@ pub fn ecall(state: &mut ArchState) -> Result<EcallEffect, Trap> {
 
 /// Bytes hasta el cero final, sin incluirlo. No hace falta tope: la memoria sin escribir vale
 /// cero y salirse de un segmento es un error.
-fn read_c_string(state: &ArchState, address: u32) -> Result<Vec<u8>, Trap> {
+fn read_c_string(state: &ArchState, address: u64) -> Result<Vec<u8>, Trap> {
     let mut bytes = Vec::new();
     let mut current = address;
     loop {
@@ -262,11 +266,11 @@ fn read_c_string(state: &ArchState, address: u32) -> Result<Vec<u8>, Trap> {
             return Ok(bytes);
         }
         bytes.push(byte);
-        current = current.wrapping_add(1);
+        current = xlen::truncate(state.isa.base, current.wrapping_add(1));
     }
 }
 
-fn write_to(state: &mut ArchState, reg: Reg, value: u32) -> EcallEffect {
+fn write_to(state: &mut ArchState, reg: Reg, value: u64) -> EcallEffect {
     state.registers.write(reg, value);
     EcallEffect::Continue {
         register_write: (reg != Reg::ZERO).then_some(RegisterWrite { reg, value }),
@@ -280,12 +284,19 @@ fn read_int(state: &mut ArchState) -> Result<EcallEffect, Trap> {
         Read::EndOfInput => return Err(Trap::EndOfInput),
     };
     let line = state.console.peek(len);
+    let base = state.isa.base;
     let value = std::str::from_utf8(&line)
         .ok()
-        .and_then(|text| text.trim().parse::<i32>().ok())
+        .and_then(|text| {
+            let text = text.trim();
+            match base {
+                Base::Rv32 => text.parse::<i32>().ok().map(i64::from),
+                Base::Rv64 => text.parse::<i64>().ok(),
+            }
+        })
         .ok_or(Trap::InvalidInteger)?;
     state.console.consume(len);
-    Ok(write_to(state, Reg::A0, value as u32))
+    Ok(write_to(state, Reg::A0, xlen::truncate(base, value as u64)))
 }
 
 fn read_char(state: &mut ArchState) -> Result<EcallEffect, Trap> {
@@ -297,11 +308,11 @@ fn read_char(state: &mut ArchState) -> Result<EcallEffect, Trap> {
         };
     };
     state.console.consume(1);
-    Ok(write_to(state, Reg::A0, u32::from(byte)))
+    Ok(write_to(state, Reg::A0, u64::from(byte)))
 }
 
 /// Como en RARS, la línea se consume entera aunque no quepa en el búfer.
-fn read_string(state: &mut ArchState, buffer: u32, size: i32) -> Result<EcallEffect, Trap> {
+fn read_string(state: &mut ArchState, buffer: u64, size: i64) -> Result<EcallEffect, Trap> {
     let len = match state.console.next_line_len() {
         Read::Ready(len) => len,
         Read::Waiting => return Ok(EcallEffect::AwaitingInput),
@@ -314,13 +325,18 @@ fn read_string(state: &mut ArchState, buffer: u32, size: i32) -> Result<EcallEff
     }
     // Se comprueba todo el búfer antes de escribir para que un fallo a medias no deje la
     // memoria cambiada.
+    let mut physical = Vec::with_capacity(bytes.len());
     for offset in 0..bytes.len() {
-        let address = buffer.wrapping_add(offset as u32);
-        state
-            .memory
-            .check(address, Width::Byte, AccessKind::Store)?;
+        let address = xlen::truncate(state.isa.base, buffer.wrapping_add(offset as u64));
+        physical.push(
+            state
+                .memory
+                .check(address, Width::Byte, AccessKind::Store)?,
+        );
     }
-    state.memory.poke(buffer, &bytes);
+    for (address, byte) in physical.into_iter().zip(bytes) {
+        state.memory.poke(address, &[byte]);
+    }
     state.console.consume(len);
     Ok(EcallEffect::Continue {
         register_write: None,
@@ -337,8 +353,8 @@ mod tests {
     }
 
     fn call(state: &mut ArchState, number: u32, a0: u32) -> Result<EcallEffect, Trap> {
-        state.registers.write(Reg::A7, number);
-        state.registers.write(Reg::A0, a0);
+        state.registers.write(Reg::A7, u64::from(number));
+        state.registers.write(Reg::A0, u64::from(a0));
         ecall(state)
     }
 
@@ -397,7 +413,7 @@ mod tests {
             Ok(EcallEffect::Continue {
                 register_write: Some(RegisterWrite {
                     reg: Reg::A0,
-                    value: -17i32 as u32
+                    value: u64::from(-17i32 as u32)
                 })
             })
         );
@@ -429,9 +445,9 @@ mod tests {
         assert_eq!(call(&mut state, 12, 0), Ok(EcallEffect::AwaitingInput));
         state.console.push_input("ok");
         call(&mut state, 12, 0).unwrap();
-        assert_eq!(state.registers.read(Reg::A0), u32::from(b'o'));
+        assert_eq!(state.registers.read(Reg::A0), u64::from(b'o'));
         call(&mut state, 12, 0).unwrap();
-        assert_eq!(state.registers.read(Reg::A0), u32::from(b'k'));
+        assert_eq!(state.registers.read(Reg::A0), u64::from(b'k'));
     }
 
     #[test]

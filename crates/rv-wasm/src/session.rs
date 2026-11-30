@@ -17,7 +17,7 @@ use rv_core::{
     devices_state, display_rgba,
 };
 use rv_isa::{
-    COMPRESSED_INSTRUCTIONS, CompressedInstruction, INSTRUCTIONS, Instruction, Isa,
+    Base, COMPRESSED_INSTRUCTIONS, CompressedInstruction, INSTRUCTIONS, Instruction, Isa,
     PSEUDO_INSTRUCTIONS, Reg, RegisterStyle, is_compressed,
 };
 use serde::{Deserialize, Serialize};
@@ -156,8 +156,9 @@ pub struct Snapshot {
     pub model: &'static str,
     pub isa: &'static str,
     pub status: Status,
-    pub pc: u32,
-    pub registers: [u32; 32],
+    /// Registros y `pc` en el ancho de la base: en RV32 nunca pasan de 32 bits.
+    pub pc: u64,
+    pub registers: [u64; 32],
     /// Registros escritos por lo que se retiró en el último paso, para resaltarlos.
     pub changed: Vec<u8>,
     pub stats: StatsView,
@@ -228,7 +229,7 @@ pub enum HaltKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HaltView {
-    pub pc: u32,
+    pub pc: u64,
     pub line: Option<usize>,
     pub kind: HaltKind,
     pub code: Option<i32>,
@@ -247,7 +248,7 @@ pub struct StageSnapshot {
 /// de la fuente, para no tener que decodificar nada en JavaScript.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SlotSnapshot {
-    pub pc: u32,
+    pub pc: u64,
     pub word: Option<u32>,
     /// 2 si la palabra es una media palabra (comprimida) y 4 si no.
     pub length: u32,
@@ -260,9 +261,9 @@ pub struct SlotSnapshot {
     pub control: Option<rv_core::Control>,
     pub rs1: Option<rv_core::Operand>,
     pub rs2: Option<rv_core::Operand>,
-    pub result: Option<u32>,
-    pub next_pc: Option<u32>,
-    pub address: Option<u32>,
+    pub result: Option<u64>,
+    pub next_pc: Option<u64>,
+    pub address: Option<u64>,
     pub data_access: Option<DataAccess>,
     pub register_write: Option<RegisterWrite>,
     pub trap: Option<String>,
@@ -283,7 +284,7 @@ pub struct PipelineTable {
 /// identificador: tras un paso atrás la tabla se rehace y tiene que salir igual que antes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TableRow {
-    pub pc: u32,
+    pub pc: u64,
     /// Tal como se escribió (la forma comprimida, si lo es).
     pub text: Option<String>,
     pub line: Option<usize>,
@@ -581,9 +582,10 @@ impl Loaded {
         if self.machine.halt().is_some() {
             return None;
         }
+        let base = self.machine.state().isa.base;
         match self.machine {
             Machine::SingleCycle(_) => {
-                let pc = self.machine.state().pc;
+                let pc = program_address(base, self.machine.state().pc)?;
                 breakpoints.contains(&pc).then_some(pc)
             }
             // Una instrucción retenida en IF no vuelve a disparar: si no, una burbuja pararía
@@ -595,7 +597,7 @@ impl Loaded {
                 .into_iter()
                 .flat_map(|stage| stage.lanes.iter().flatten())
                 .filter(|slot| slot.state != SlotState::Stalled)
-                .map(|slot| slot.pc)
+                .filter_map(|slot| program_address(base, slot.pc))
                 .find(|pc| breakpoints.contains(pc)),
         }
     }
@@ -929,7 +931,7 @@ impl Session {
                     text: row
                         .word
                         .and_then(|word| written_text(word, row.pc, loaded.program.isa)),
-                    line: loaded.program.line_at(row.pc),
+                    line: line_at(&loaded.program, row.pc),
                     cells: row.cells.clone(),
                 })
                 .collect(),
@@ -1046,17 +1048,28 @@ fn listing_line(entry: &ListingEntry) -> ListingLine {
 
 /// Desensamblado de una palabra buscada tal como se escribió: con C, una media palabra es una
 /// comprimida. `None` si no es una instrucción válida.
-fn written_text(word: u32, pc: u32, isa: Isa) -> Option<String> {
+fn written_text(word: u32, pc: u64, isa: Isa) -> Option<String> {
+    let pc = program_address(isa.base, pc)?;
     let low_half = (word & 0xffff) as u16;
     if isa.compressed && is_compressed(low_half) {
-        CompressedInstruction::decode(low_half)
+        CompressedInstruction::decode_for(low_half, isa.base)
             .ok()
             .map(|compressed| compressed.disassemble(pc, RegisterStyle::Abi))
     } else {
-        Instruction::decode(word)
+        Instruction::decode_for(word, isa.base)
             .ok()
             .map(|instruction| instruction.disassemble(pc, RegisterStyle::Abi))
     }
+}
+
+/// Dirección del listado (de 32 bits, el mapa es el mismo en las dos bases) que corresponde a
+/// un `pc` del procesador; `None` si no la tiene.
+fn program_address(base: Base, pc: u64) -> Option<u32> {
+    rv_core::xlen::physical(base, pc)
+}
+
+fn line_at(program: &Program, pc: u64) -> Option<usize> {
+    program_address(program.isa.base, pc).and_then(|address| program.line_at(address))
 }
 
 fn replacement_label(replacement: Replacement) -> &'static str {
@@ -1141,7 +1154,7 @@ fn halt_view(program: &Program, halt: Halt) -> HaltView {
     };
     HaltView {
         pc: halt.pc,
-        line: program.line_at(halt.pc),
+        line: line_at(program, halt.pc),
         kind,
         code,
         message: halt.trap.to_string(),
@@ -1158,34 +1171,41 @@ fn stage_snapshots(program: &Program, view: &PipelineView) -> Vec<StageSnapshot>
                 .lanes
                 .iter()
                 .map(|lane| {
-                    lane.as_ref().map(|slot| SlotSnapshot {
-                        pc: slot.pc,
-                        word: slot.word,
-                        length: slot.length,
-                        text: match (slot.compressed, slot.instruction) {
-                            (Some(compressed), _) => {
-                                Some(compressed.disassemble(slot.pc, RegisterStyle::Abi))
-                            }
-                            (None, Some(instruction)) => {
-                                Some(instruction.disassemble(slot.pc, RegisterStyle::Abi))
-                            }
-                            (None, None) => None,
-                        },
-                        expansion: slot.compressed.and(slot.instruction).map(|instruction| {
-                            instruction.disassemble(slot.pc, RegisterStyle::Abi)
-                        }),
-                        line: program.line_at(slot.pc),
-                        state: slot.state,
-                        control: slot.control,
-                        rs1: slot.rs1,
-                        rs2: slot.rs2,
-                        result: slot.result,
-                        next_pc: slot.next_pc,
-                        address: slot.address,
-                        data_access: slot.data_access,
-                        register_write: slot.register_write,
-                        trap: slot.trap.map(|trap| trap.to_string()),
-                        wires: rv_core::Wires::of(slot),
+                    lane.as_ref().map(|slot| {
+                        let base = program.isa.base;
+                        // Lo que el desensamblado enseña de los saltos es una dirección del
+                        // listado; un `pc` sin ella solo puede llegar con un fallo de búsqueda.
+                        let pc = program_address(base, slot.pc).unwrap_or(slot.pc as u32);
+                        SlotSnapshot {
+                            pc: slot.pc,
+                            word: slot.word,
+                            length: slot.length,
+                            text: match (slot.compressed, slot.instruction) {
+                                (Some(compressed), _) => {
+                                    Some(compressed.disassemble(pc, RegisterStyle::Abi))
+                                }
+                                (None, Some(instruction)) => {
+                                    Some(instruction.disassemble(pc, RegisterStyle::Abi))
+                                }
+                                (None, None) => None,
+                            },
+                            expansion: slot
+                                .compressed
+                                .and(slot.instruction)
+                                .map(|instruction| instruction.disassemble(pc, RegisterStyle::Abi)),
+                            line: line_at(program, slot.pc),
+                            state: slot.state,
+                            control: slot.control,
+                            rs1: slot.rs1,
+                            rs2: slot.rs2,
+                            result: slot.result,
+                            next_pc: slot.next_pc,
+                            address: slot.address,
+                            data_access: slot.data_access,
+                            register_write: slot.register_write,
+                            trap: slot.trap.map(|trap| trap.to_string()),
+                            wires: rv_core::Wires::of(slot, base),
+                        }
                     })
                 })
                 .collect(),

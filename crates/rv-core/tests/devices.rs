@@ -94,7 +94,7 @@ fn writing_the_switches_halts_every_model_at_the_same_place() {
         assert_eq!(
             halt.trap,
             Trap::Memory(MemoryError::ReadOnlyDevice {
-                address: SWITCHES_ADDRESS + 2
+                address: u64::from(SWITCHES_ADDRESS + 2)
             }),
             "{}",
             model.id()

@@ -19,9 +19,9 @@ pub enum Trap {
     #[error(transparent)]
     Decode(#[from] DecodeError),
     #[error("salto a 0x{target:08x}: las instrucciones deben estar alineadas a 4 bytes")]
-    MisalignedTarget { target: u32 },
+    MisalignedTarget { target: u64 },
     #[error("ecall: servicio {number} desconocido (mira el número que hay en a7)")]
-    UnknownSyscall { number: u32 },
+    UnknownSyscall { number: u64 },
     #[error("ecall: lo leído no es un entero válido")]
     InvalidInteger,
     #[error("ecall: no queda entrada que leer")]
@@ -37,14 +37,14 @@ pub enum Trap {
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq, Serialize)]
 #[error("0x{pc:08x}: {trap}")]
 pub struct Halt {
-    pub pc: u32,
+    pub pc: u64,
     pub trap: Trap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct RegisterWrite {
     pub reg: Reg,
-    pub value: u32,
+    pub value: u64,
 }
 
 /// Acceso a datos de una carga o un almacenamiento; en las cargas, `value` es lo leído ya
@@ -52,21 +52,21 @@ pub struct RegisterWrite {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct DataAccess {
     pub kind: AccessKind,
-    pub address: u32,
+    pub address: u64,
     pub width: Width,
-    pub value: u32,
+    pub value: u64,
 }
 
 /// Instrucción que termina y deja su efecto en el estado arquitectónico. La interfaz la usa
 /// para resaltar lo que acaba de cambiar y la CLI para la traza.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Retired {
-    pub pc: u32,
+    pub pc: u64,
     /// Bits leídos; en una comprimida, la media palabra en los 16 bits bajos.
     pub word: u32,
     /// Lo que se ejecutó: en una comprimida, su expansión de 32 bits.
     pub instruction: Instruction,
-    pub next_pc: u32,
+    pub next_pc: u64,
     /// La forma comprimida tal como se escribió, si lo era (ADR 0007).
     pub compressed: Option<CompressedInstruction>,
     /// `None` si la instrucción no escribe registro o escribe en `x0`.

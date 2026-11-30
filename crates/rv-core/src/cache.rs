@@ -520,7 +520,11 @@ impl CacheSystem {
     }
 }
 
-fn touch(cache: &mut Cache, address: u32, op: CacheOp) {
+/// Las cachés trabajan con la dirección física (ver [`crate::xlen::physical`]). Lo retirado ya
+/// pasó por la memoria, así que su dirección es canónica y basta con quedarse con los 32 bits
+/// bajos: en RV64, la E/S en `0xFFFF_FFFF_FFFF_0000` es la física `0xFFFF_0000`.
+fn touch(cache: &mut Cache, address: u64, op: CacheOp) {
+    let address = address as u32;
     if address >= IO_BASE {
         cache.stats.uncached += 1;
     } else {

@@ -62,12 +62,12 @@ fn last_stage(view: &PipelineView) -> Stage {
 
 /// `pc`, `rs1`, `rs2`, resultado, siguiente `pc` y dirección.
 type Execution = (
-    u32,
-    Option<u32>,
-    Option<u32>,
-    Option<u32>,
-    Option<u32>,
-    Option<u32>,
+    u64,
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
+    Option<u64>,
 );
 
 /// Lo que la etapa de ejecución hace con una instrucción; las cargas no tienen resultado en EX.
@@ -300,8 +300,8 @@ fn the_view_matches_on_the_riscv_tests() {
 /// Los cables que se dibujan cuentan lo mismo que lo que calcula el modelo: la ALU da el
 /// resultado, la dirección o la decisión del salto, y el siguiente `pc` sale de donde dice
 /// `pc_source`.
-fn check_wires(name: &str, slot: &Slot) -> usize {
-    let Some(wires) = Wires::of(slot) else {
+fn check_wires(name: &str, slot: &Slot, base: rv_isa::Base) -> usize {
+    let Some(wires) = Wires::of(slot, base) else {
         return 0;
     };
     let Some(control) = slot.control else {
@@ -331,11 +331,7 @@ fn check_wires(name: &str, slot: &Slot) -> usize {
             assert!(matches!(alu.function, AluFunction::Compare(_)), "{name}");
             assert!(alu.out <= 1, "{name}");
         }
-        Operation::Jal
-        | Operation::Fence
-        | Operation::Ecall
-        | Operation::Ebreak
-        | Operation::Rv64Only => {
+        Operation::Jal | Operation::Fence | Operation::Ecall | Operation::Ebreak => {
             assert_eq!(alu, None, "{name}");
         }
     }
@@ -365,7 +361,7 @@ fn check_all_wires(name: &str, program: &Program) -> usize {
         let mut cpu = factory(program);
         for (_, view) in record(cpu.as_mut()) {
             for (_, _, slot) in view.slots() {
-                checked += check_wires(&format!("{model} en {name}"), slot);
+                checked += check_wires(&format!("{model} en {name}"), slot, program.isa.base);
             }
         }
     }
@@ -440,7 +436,7 @@ fn forwarding_shows_where_each_operand_came_from() {
 
 /// Lo que produce la instrucción de `lane` en `stage` para adelantar: el resultado de la ALU en
 /// MEM (EX/MEM) o lo que escribe en WB (MEM/WB).
-fn produced(view: &PipelineView, stage: Stage, lane: u8) -> Option<(rv_isa::Reg, u32)> {
+fn produced(view: &PipelineView, stage: Stage, lane: u8) -> Option<(rv_isa::Reg, u64)> {
     let slot = view
         .stage(stage)?
         .lanes
