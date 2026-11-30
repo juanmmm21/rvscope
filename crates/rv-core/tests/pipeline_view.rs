@@ -336,13 +336,13 @@ fn check_wires(name: &str, slot: &Slot) -> usize {
         }
     }
     let expected = match wires.pc_source.unwrap() {
-        PcSource::Sequential => wires.pc_plus_4,
+        PcSource::Sequential => wires.fallthrough,
         PcSource::Target => wires.target.unwrap(),
         PcSource::Alu => alu.unwrap().out & !1,
     };
     assert_eq!(expected, next_pc, "{name} {slot:?}");
     if control.write_source == Some(rv_core::WriteSource::Link) {
-        assert_eq!(slot.result, Some(wires.pc_plus_4), "{name}");
+        assert_eq!(slot.result, Some(wires.fallthrough), "{name}");
     }
     1
 }

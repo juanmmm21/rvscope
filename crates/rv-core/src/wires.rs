@@ -44,7 +44,7 @@ pub struct AluWires {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PcSource {
-    /// `pc + 4`.
+    /// `pc + 4`, o `pc + 2` tras una comprimida.
     Sequential,
     /// Sumador de saltos, `pc + inmediato` (`jal` y saltos tomados).
     Target,
@@ -56,8 +56,10 @@ pub enum PcSource {
 /// mientras la instrucción no ha pasado por la ALU (en IF e ID de los segmentados).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Wires {
-    /// `pc + 4`: lo que sigue si no hay salto y el enlace de `jal`/`jalr`.
-    pub pc_plus_4: u32,
+    /// Lo que suma el sumador de la búsqueda: 4, o 2 en una comprimida (ADR 0007).
+    pub length: u32,
+    /// `pc + length`: lo que sigue si no hay salto y el enlace de `jal`/`jalr`.
+    pub fallthrough: u32,
     /// Salida del generador de inmediatos; `None` si la instrucción no lleva inmediato.
     pub immediate: Option<u32>,
     pub alu: Option<AluWires>,
@@ -68,14 +70,17 @@ pub struct Wires {
 
 impl Wires {
     /// Cables de lo que hay en `slot`; `None` si no hay palabra buscada (un fallo que viaja sin
-    /// la instrucción). Recién buscada (IF) o sin decodificar solo se sabe `pc + 4`: el sumador
-    /// de la búsqueda trabaja con cualquier palabra.
+    /// la instrucción). Recién buscada (IF) o sin decodificar solo se sabe `pc + length`: el
+    /// sumador de la búsqueda trabaja con cualquier palabra.
     pub fn of(slot: &Slot) -> Option<Wires> {
         slot.word?;
         let pc = slot.pc;
+        let length = slot.length;
+        let fallthrough = pc.wrapping_add(length);
         let (Some(instruction), Some(control)) = (slot.instruction, slot.control) else {
             return Some(Wires {
-                pc_plus_4: pc.wrapping_add(4),
+                length,
+                fallthrough,
                 immediate: None,
                 alu: None,
                 target: None,
@@ -108,7 +113,8 @@ impl Wires {
             _ => PcSource::Sequential,
         });
         Some(Wires {
-            pc_plus_4: pc.wrapping_add(4),
+            length,
+            fallthrough,
             immediate,
             alu,
             target,
@@ -230,7 +236,7 @@ mod tests {
         let jal = Wires::of(&slot("jal ra, 16", Stage::Single, [0, 0], 0x110)).unwrap();
         assert_eq!((jal.alu, jal.target), (None, Some(0x110)));
         assert_eq!(jal.pc_source, Some(PcSource::Target));
-        assert_eq!(jal.pc_plus_4, 0x104);
+        assert_eq!((jal.length, jal.fallthrough), (4, 0x104));
         let jalr = Wires::of(&slot("jalr ra, 3(a0)", Stage::Single, [0x200, 0], 0x204)).unwrap();
         assert_eq!(jalr.alu.unwrap().out, 0x203);
         assert_eq!(jalr.pc_source, Some(PcSource::Alu));
@@ -252,7 +258,7 @@ mod tests {
         for word in [word, 0] {
             let wires =
                 Wires::of(&Slot::fetched(0x100, word, Isa::RV32IM, SlotState::Active)).unwrap();
-            assert_eq!(wires.pc_plus_4, 0x104);
+            assert_eq!((wires.length, wires.fallthrough), (4, 0x104));
             assert_eq!(
                 (wires.immediate, wires.alu, wires.target),
                 (None, None, None)
@@ -261,6 +267,37 @@ mod tests {
         }
         let fault = Slot::fault(0x100, Trap::Breakpoint, SlotState::Active);
         assert_eq!(Wires::of(&fault), None);
+    }
+
+    #[test]
+    fn compressed_instructions_add_two() {
+        let program =
+            rv_asm::assemble_with_isa("c.addi a0, 1", rv_asm::Layout::default(), Isa::RV32IMC)
+                .unwrap();
+        let entry = &program.listing[0];
+        let progress = Progress {
+            pc: 0x100,
+            word: entry.word,
+            instruction: entry.instruction,
+            compressed: entry.compressed,
+            operands: [5, 0],
+            next_pc: 0x102,
+            result: Some(6),
+            address: None,
+            data_access: None,
+        };
+        let decoded = Slot::decoded(Stage::Single, SlotState::Active, progress, [None; 2]);
+        let wires = Wires::of(&decoded).unwrap();
+        assert_eq!((wires.length, wires.fallthrough), (2, 0x102));
+        assert_eq!(wires.alu.unwrap().out, 6);
+        // En IF, con C, cuenta lo leído: la comprimida y también una media palabra ilegal.
+        for word in [entry.word, 0] {
+            let fetched = Slot::fetched(0x100, word, Isa::RV32IMC, SlotState::Active);
+            let wires = Wires::of(&fetched).unwrap();
+            assert_eq!((wires.length, wires.fallthrough), (2, 0x102));
+        }
+        let full = Slot::fetched(0x100, 0x0000_0013, Isa::RV32IMC, SlotState::Active);
+        assert_eq!(Wires::of(&full).unwrap().fallthrough, 0x104);
     }
 
     #[test]

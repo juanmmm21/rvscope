@@ -3,7 +3,7 @@
 //! y los valores de los cables. La interfaz pinta la ruta de datos y la tabla del pipeline con
 //! esto, sin saber cómo está hecho el modelo por dentro.
 
-use rv_isa::{CompressedInstruction, Instruction, Isa, Reg};
+use rv_isa::{CompressedInstruction, Instruction, Isa, Reg, is_compressed};
 use serde::Serialize;
 
 use crate::exec::{AluSource, Decoded, Operation};
@@ -160,6 +160,8 @@ pub struct Slot {
     pub instruction: Option<Instruction>,
     /// La forma comprimida tal como se escribió, si lo es (ADR 0007).
     pub compressed: Option<CompressedInstruction>,
+    /// Bytes que se buscaron: 2 o 4. Sin palabra no significa nada y vale 4.
+    pub length: u32,
     pub state: SlotState,
     /// Solo a partir de ID: IF aún no ha decodificado.
     pub control: Option<Control>,
@@ -182,6 +184,13 @@ impl Slot {
         let decoded = Decoded::decode(word, isa).ok();
         Slot {
             word: Some(word),
+            // Lo mismo que leyó la búsqueda, aunque la palabra no se pueda decodificar: con C,
+            // una media palabra ilegal también ocupa 2 bytes.
+            length: if isa.compressed && is_compressed(word as u16) {
+                2
+            } else {
+                4
+            },
             instruction: decoded.map(|decoded| decoded.instruction),
             compressed: decoded.and_then(|decoded| decoded.compressed),
             ..Slot::bare(pc, state)
@@ -224,6 +233,7 @@ impl Slot {
             word: Some(progress.word),
             instruction: Some(instruction),
             compressed: progress.compressed,
+            length: if progress.compressed.is_some() { 2 } else { 4 },
             control: Some(control),
             rs1: operand(
                 control.reads_rs1,
@@ -251,6 +261,7 @@ impl Slot {
             word: None,
             instruction: None,
             compressed: None,
+            length: 4,
             state,
             control: None,
             rs1: None,
