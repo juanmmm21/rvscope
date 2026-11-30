@@ -1,4 +1,5 @@
 import type {
+  CheatCompressed,
   CheatInstruction,
   EncodedField,
   CheatSheet,
@@ -9,7 +10,7 @@ import type {
 } from '../core';
 
 // Secciones de la chuleta en el orden en que se leen: primero las instrucciones reales por
-// grupo (las de la extensión M al final, como en la tabla), luego lo que el ensamblador añade
+// grupo (las de la extensión M al final, como en la tabla) y las comprimidas de la C, luego lo que el ensamblador añade
 // encima (pseudoinstrucciones y directivas), las ecalls y los registros. El contenido es el
 // que manda el núcleo; aquí solo se ordena y se pone nombre a cada sección.
 
@@ -19,6 +20,12 @@ export type SheetSection =
       readonly id: string;
       readonly title: string;
       readonly entries: readonly CheatInstruction[];
+    }
+  | {
+      readonly kind: 'compressed';
+      readonly id: string;
+      readonly title: string;
+      readonly entries: readonly CheatCompressed[];
     }
   | {
       readonly kind: 'pseudo';
@@ -57,6 +64,12 @@ export function sheetSections(sheet: CheatSheet): SheetSection[] {
   }));
   return [
     ...groups,
+    {
+      kind: 'compressed',
+      id: `${ID_PREFIX}compressed`,
+      title: 'Comprimidas (extensión C)',
+      entries: sheet.compressed,
+    },
     {
       kind: 'pseudo',
       id: `${ID_PREFIX}pseudo`,
@@ -124,7 +137,18 @@ export interface FieldCell {
   readonly bits: string | null;
 }
 
-export function fieldCells(instruction: CheatInstruction): FieldCell[] {
+// Lo que hace falta para pintar los campos: las instrucciones de 32 bits y las comprimidas.
+export interface FieldSource {
+  readonly fields: readonly EncodedField[];
+  readonly example_word: number | null;
+}
+
+// Bits de la palabra: 32, o 16 en las comprimidas. Los campos van sin huecos desde el bit alto.
+export function wordBits(source: FieldSource): number {
+  return (source.fields[0]?.high ?? 31) + 1;
+}
+
+export function fieldCells(instruction: FieldSource): FieldCell[] {
   return instruction.fields.map((field) => {
     const width = field.high - field.low + 1;
     return {
@@ -147,8 +171,9 @@ function fieldBits(field: EncodedField, width: number, word: number | null): str
   return value === null ? null : value.toString(2).padStart(width, '0');
 }
 
-export function hexWord(word: number): string {
-  return `0x${(word >>> 0).toString(16).padStart(8, '0')}`;
+// Una cifra por cada 4 bits: 8 en las de 32 bits y 4 en las comprimidas.
+export function hexWord(word: number, bits = 32): string {
+  return `0x${(word >>> 0).toString(16).padStart(bits / 4, '0')}`;
 }
 
 // Buscador: el texto se compara sin mayúsculas ni tildes («division» encuentra «División») y
@@ -179,6 +204,21 @@ export function instructionSearchText(instruction: CheatInstruction): string {
       instruction.operation,
       `formato ${instruction.format}`,
       instruction.extension === 'M' ? 'extension m' : '',
+    ].join('\n'),
+  );
+}
+
+// «comprimida» y «extension c» para poder pedir el grupo entero; el formato, como en las de 32.
+export function compressedSearchText(instruction: CheatCompressed): string {
+  return foldText(
+    [
+      instruction.name,
+      instruction.syntax,
+      instruction.summary,
+      instruction.expansion,
+      ...instruction.constraints,
+      `formato ${instruction.format}`,
+      'comprimida extension c',
     ].join('\n'),
   );
 }

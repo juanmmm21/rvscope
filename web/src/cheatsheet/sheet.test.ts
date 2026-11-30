@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { CheatInstruction, CheatSheet, EncodedField, PseudoInfo, SyscallInfo } from '../core';
+import type {
+  CheatCompressed,
+  CheatInstruction,
+  CheatSheet,
+  EncodedField,
+  PseudoInfo,
+  SyscallInfo,
+} from '../core';
 import {
+  compressedSearchText,
   directiveSearchText,
   expansionLines,
   fieldCells,
@@ -16,6 +24,7 @@ import {
   sheetSections,
   syscallSearchText,
   syscallSignature,
+  wordBits,
 } from './sheet';
 
 const R_FIELDS = (funct7: number): EncodedField[] => [
@@ -26,6 +35,24 @@ const R_FIELDS = (funct7: number): EncodedField[] => [
   { name: 'rd', high: 11, low: 7, value: null },
   { name: 'opcode', high: 6, low: 0, value: 0b0110011 },
 ];
+
+const C_ADDI: CheatCompressed = {
+  name: 'c.addi',
+  syntax: 'c.addi rd, nzimm',
+  summary: 'Suma a rd un inmediato de 6 bits',
+  expansion: 'addi rd, rd, nzimm',
+  format: 'CI',
+  constraints: ['rd/rs1 ≠ x0', 'nzimm: de -32 a 31, ≠ 0'],
+  fields: [
+    { name: 'funct3', high: 15, low: 13, value: 0 },
+    { name: 'nzimm[5]', high: 12, low: 12, value: null },
+    { name: 'rd/rs1', high: 11, low: 7, value: null },
+    { name: 'nzimm[4:0]', high: 6, low: 2, value: null },
+    { name: 'op', high: 1, low: 0, value: 1 },
+  ],
+  example: 'c.addi a0, -1',
+  example_word: 0x157d,
+};
 
 const SHEET: CheatSheet = {
   groups: [
@@ -64,6 +91,7 @@ const SHEET: CheatSheet = {
       ],
     },
   ],
+  compressed: [C_ADDI],
   pseudo_instructions: [
     { name: 'nop', syntax: 'nop', expansion: 'addi x0, x0, 0', summary: 'Nada', example: 'nop' },
   ],
@@ -87,6 +115,7 @@ describe('sheetSections', () => {
     expect(sections.map((section) => section.kind)).toEqual([
       'instructions',
       'instructions',
+      'compressed',
       'pseudo',
       'directives',
       'syscalls',
@@ -108,7 +137,7 @@ describe('sheetSections', () => {
 
   it('no pierde ni inventa entradas', () => {
     const counts = sheetSections(SHEET).map((section) => section.entries.length);
-    expect(counts).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(counts).toEqual([1, 1, 1, 1, 1, 1, 1]);
   });
 });
 
@@ -184,6 +213,7 @@ describe('fieldCells', () => {
   };
 
   it('parte la palabra del ejemplo campo a campo', () => {
+    expect(wordBits(addi)).toBe(32);
     expect(fieldCells(addi)).toEqual([
       { name: 'imm[11:0]', range: '31–20', width: 12, fixed: false, bits: '111111110000' },
       { name: 'rs1', range: '19–15', width: 5, fixed: false, bits: '00010' },
@@ -212,6 +242,36 @@ describe('hexWord', () => {
   it('escribe la palabra en hexadecimal con ocho cifras', () => {
     expect(hexWord(0xff010113)).toBe('0xff010113');
     expect(hexWord(0x73)).toBe('0x00000073');
+  });
+
+  it('con 16 bits, cuatro cifras', () => {
+    expect(hexWord(0x157d, 16)).toBe('0x157d');
+    expect(hexWord(0x1, 16)).toBe('0x0001');
+  });
+});
+
+describe('comprimidas', () => {
+  it('miden 16 bits y se parten como las de 32', () => {
+    expect(wordBits(C_ADDI)).toBe(16);
+    expect(fieldCells(C_ADDI).map((cell) => [cell.name, cell.bits])).toEqual([
+      ['funct3', '000'],
+      ['nzimm[5]', '1'],
+      ['rd/rs1', '01010'],
+      ['nzimm[4:0]', '11111'],
+      ['op', '01'],
+    ]);
+  });
+
+  it('se encuentran por expansión, restricciones, formato y como grupo', () => {
+    const text = compressedSearchText(C_ADDI);
+    const finds = (query: string): boolean => matchesTerms(text, queryTerms(query));
+    expect(finds('c.addi')).toBe(true);
+    expect(finds('addi rd, rd')).toBe(true);
+    expect(finds('≠ x0')).toBe(true);
+    expect(finds('formato ci')).toBe(true);
+    expect(finds('comprimida')).toBe(true);
+    expect(finds('extensión C')).toBe(true);
+    expect(finds('formato cr')).toBe(false);
   });
 });
 

@@ -121,6 +121,23 @@ export interface CheatInstruction {
   readonly example_word: number | null;
 }
 
+export type CompressedFormat = 'CR' | 'CI' | 'CSS' | 'CIW' | 'CL' | 'CS' | 'CA' | 'CB' | 'CJ';
+
+// Una comprimida de la extensión C: en vez de la operación, la instrucción de 32 bits a la que
+// equivale y lo que el ensamblador exige a sus operandos.
+export interface CheatCompressed {
+  readonly name: string;
+  readonly syntax: string;
+  readonly summary: string;
+  readonly expansion: string;
+  readonly format: CompressedFormat;
+  readonly constraints: readonly string[];
+  // Del bit 15 al 0, sin huecos.
+  readonly fields: readonly EncodedField[];
+  readonly example: string;
+  readonly example_word: number | null;
+}
+
 export interface CheatGroup {
   readonly id: InstructionGroupId;
   readonly title: string;
@@ -154,6 +171,7 @@ export interface SyscallInfo {
 
 export interface CheatSheet {
   readonly groups: readonly CheatGroup[];
+  readonly compressed: readonly CheatCompressed[];
   readonly pseudo_instructions: readonly PseudoInfo[];
   readonly directives: readonly DirectiveInfo[];
   readonly syscalls: readonly SyscallInfo[];
