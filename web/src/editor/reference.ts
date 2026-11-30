@@ -1,4 +1,10 @@
-import type { CheatInstruction, CheatSheet, DirectiveInfo, PseudoInfo } from '../core';
+import type {
+  CheatCompressed,
+  CheatInstruction,
+  CheatSheet,
+  DirectiveInfo,
+  PseudoInfo,
+} from '../core';
 
 // Ficha del editor: qué hay en la chuleta para la palabra que está en la posición de operación
 // de una sentencia. Los datos son los de `core.cheatSheet`; aquí solo se indexan y se localiza
@@ -6,6 +12,7 @@ import type { CheatInstruction, CheatSheet, DirectiveInfo, PseudoInfo } from '..
 
 export type ReferenceEntry =
   | { readonly kind: 'instruction'; readonly info: CheatInstruction }
+  | { readonly kind: 'compressed'; readonly info: CheatCompressed }
   | { readonly kind: 'pseudo'; readonly info: PseudoInfo }
   | { readonly kind: 'directive'; readonly info: DirectiveInfo };
 
@@ -28,6 +35,9 @@ export function referenceIndex(sheet: CheatSheet): ReferenceIndex {
     for (const info of group.instructions) {
       add(info.name, { kind: 'instruction', info });
     }
+  }
+  for (const info of sheet.compressed) {
+    add(info.name, { kind: 'compressed', info });
   }
   for (const info of sheet.pseudo_instructions) {
     add(info.name, { kind: 'pseudo', info });
@@ -88,4 +98,8 @@ export function lookupReference(index: ReferenceIndex, word: string): readonly R
 export function instructionFootnote(info: CheatInstruction): string {
   const extension = info.extension === 'M' ? 'extensión M' : 'base RV32I';
   return `Formato ${info.format} · ${extension}`;
+}
+
+export function compressedFootnote(info: CheatCompressed): string {
+  return `Formato ${info.format} · extensión C, 2 bytes · con la ISA RV32IMC`;
 }

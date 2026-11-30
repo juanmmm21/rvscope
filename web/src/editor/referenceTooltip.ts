@@ -1,6 +1,7 @@
 import { Prec, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
 import { EditorView, hoverTooltip, keymap, showTooltip, type Tooltip } from '@codemirror/view';
 import {
+  compressedFootnote,
   instructionFootnote,
   lookupReference,
   operationWordAt,
@@ -148,6 +149,16 @@ function referenceEntry(entry: ReferenceEntry): HTMLElement {
         summary,
         paragraph('rf-operation', entry.info.operation),
         paragraph('rf-note', instructionFootnote(entry.info)),
+      );
+      break;
+    case 'compressed':
+      tag.textContent = `comprimida · formato ${entry.info.format}`;
+      head.append(tag);
+      element.append(
+        head,
+        summary,
+        paragraph('rf-operation', `= ${entry.info.expansion}`),
+        paragraph('rf-note', compressedFootnote(entry.info)),
       );
       break;
     case 'pseudo':

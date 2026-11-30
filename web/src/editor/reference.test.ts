@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { CheatInstruction, CheatSheet } from '../core';
-import { instructionFootnote, lookupReference, operationWordAt, referenceIndex } from './reference';
+import {
+  compressedFootnote,
+  instructionFootnote,
+  lookupReference,
+  operationWordAt,
+  referenceIndex,
+} from './reference';
 
 const LW: CheatInstruction = {
   name: 'lw',
@@ -21,6 +27,19 @@ const SHEET: CheatSheet = {
       id: 'multiply',
       title: 'Multiplicación (M)',
       instructions: [{ ...LW, name: 'mul', extension: 'M', format: 'R' }],
+    },
+  ],
+  compressed: [
+    {
+      name: 'c.lw',
+      syntax: "c.lw rd', uimm(rs1')",
+      summary: 'Carga una palabra',
+      expansion: "lw rd', uimm(rs1')",
+      format: 'CL',
+      constraints: [],
+      fields: [],
+      example: 'c.lw a0, 4(a1)',
+      example_word: null,
     },
   ],
   pseudo_instructions: [
@@ -97,6 +116,11 @@ describe('referenceIndex', () => {
     expect(lookupReference(index, '.word').map((entry) => entry.kind)).toEqual(['directive']);
     expect(lookupReference(index, 'foo')).toEqual([]);
   });
+
+  it('encuentra las comprimidas por su nombre con punto', () => {
+    expect(lookupReference(index, 'C.LW').map((entry) => entry.kind)).toEqual(['compressed']);
+    expect(word('  c.lw a0, 4(a1)', 4)).toBe('c.lw');
+  });
 });
 
 describe('instructionFootnote', () => {
@@ -105,5 +129,15 @@ describe('instructionFootnote', () => {
     expect(instructionFootnote({ ...LW, format: 'R', extension: 'M' })).toBe(
       'Formato R · extensión M',
     );
+  });
+});
+
+describe('compressedFootnote', () => {
+  it('dice formato, tamaño y la ISA que la admite', () => {
+    const [lw] = SHEET.compressed;
+    if (lw === undefined) {
+      throw new Error('falta c.lw');
+    }
+    expect(compressedFootnote(lw)).toBe('Formato CL · extensión C, 2 bytes · con la ISA RV32IMC');
   });
 });
