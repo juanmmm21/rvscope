@@ -6,6 +6,7 @@
 mod compressed;
 mod format;
 mod instruction;
+mod isa;
 mod layout;
 mod pseudo;
 mod register;
@@ -18,6 +19,7 @@ pub use compressed::{
 };
 pub use format::{BitField, Format};
 pub use instruction::{DecodeError, EncodeError, Instruction, fence_set};
+pub use isa::{Isa, UnknownIsa};
 pub use layout::EncodedField;
 pub use pseudo::{PSEUDO_INSTRUCTIONS, PseudoSpec};
 pub use register::{REGISTERS, Reg, RegisterInfo, RegisterStyle, Saver};
