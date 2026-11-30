@@ -128,6 +128,7 @@ impl Control {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Operand {
     pub reg: Reg,
+    #[serde(serialize_with = "crate::wide::value")]
     pub value: u64,
     pub bypass: Option<Bypass>,
     pub bypass_lane: Option<u8>,
@@ -153,6 +154,7 @@ pub enum SlotState {
 /// instrucción aún no tiene en esa etapa valen `None` (en ID todavía no hay resultado).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Slot {
+    #[serde(serialize_with = "crate::wide::value")]
     pub pc: u64,
     /// `None` si la búsqueda falló o la instrucción viaja ya como un fallo sin su palabra.
     pub word: Option<u32>,
@@ -168,8 +170,11 @@ pub struct Slot {
     pub rs1: Option<Operand>,
     pub rs2: Option<Operand>,
     /// Lo que se escribirá en `rd`: salida de la ALU, enlace o, tras MEM, lo cargado.
+    #[serde(serialize_with = "crate::wide::option")]
     pub result: Option<u64>,
+    #[serde(serialize_with = "crate::wide::option")]
     pub next_pc: Option<u64>,
+    #[serde(serialize_with = "crate::wide::option")]
     pub address: Option<u64>,
     pub data_access: Option<DataAccess>,
     /// Solo en la etapa donde se retira.

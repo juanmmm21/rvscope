@@ -15,6 +15,7 @@ mod state;
 mod syscall;
 mod trace;
 mod view;
+pub mod wide;
 mod wires;
 pub mod xlen;
 

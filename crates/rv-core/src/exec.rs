@@ -374,8 +374,11 @@ impl Placement {
 /// `jal`/`jalr`) y, en cargas y almacenamientos, la dirección efectiva.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Execution {
+    #[serde(serialize_with = "crate::wide::value")]
     pub next_pc: u64,
+    #[serde(serialize_with = "crate::wide::option")]
     pub result: Option<u64>,
+    #[serde(serialize_with = "crate::wide::option")]
     pub address: Option<u64>,
 }
 

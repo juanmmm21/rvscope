@@ -37,8 +37,11 @@ pub struct AluWires {
     pub function: AluFunction,
     pub a_source: AluInput,
     pub b_source: AluSource,
+    #[serde(serialize_with = "crate::wide::value")]
     pub a: u64,
+    #[serde(serialize_with = "crate::wide::value")]
     pub b: u64,
+    #[serde(serialize_with = "crate::wide::value")]
     pub out: u64,
 }
 
@@ -61,11 +64,14 @@ pub struct Wires {
     /// Lo que suma el sumador de la búsqueda: 4, o 2 en una comprimida (ADR 0007).
     pub length: u32,
     /// `pc + length`: lo que sigue si no hay salto y el enlace de `jal`/`jalr`.
+    #[serde(serialize_with = "crate::wide::value")]
     pub fallthrough: u64,
     /// Salida del generador de inmediatos; `None` si la instrucción no lleva inmediato.
+    #[serde(serialize_with = "crate::wide::option")]
     pub immediate: Option<u64>,
     pub alu: Option<AluWires>,
     /// Salida del sumador de saltos, solo en `jal` y saltos condicionales.
+    #[serde(serialize_with = "crate::wide::option")]
     pub target: Option<u64>,
     pub pc_source: Option<PcSource>,
 }

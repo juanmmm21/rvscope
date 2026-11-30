@@ -76,12 +76,17 @@ pub enum MemoryError {
         "no se puede {access} en 0x{address:08x}: no pertenece a ningún segmento",
         access = .access.name()
     )]
-    Unmapped { address: u64, access: AccessKind },
+    Unmapped {
+        #[serde(serialize_with = "crate::wide::value")]
+        address: u64,
+        access: AccessKind,
+    },
     #[error(
         "no se puede {access} en 0x{address:08x}: una {width} debe estar alineada a {align} bytes",
         access = .access.name(), width = .width.name(), align = .width.bytes()
     )]
     Misaligned {
+        #[serde(serialize_with = "crate::wide::value")]
         address: u64,
         width: Width,
         access: AccessKind,
@@ -91,12 +96,16 @@ pub enum MemoryError {
         access = .access.name(), segment = .segment.name()
     )]
     PermissionDenied {
+        #[serde(serialize_with = "crate::wide::value")]
         address: u64,
         access: AccessKind,
         segment: SegmentKind,
     },
     #[error("no se puede escribir en 0x{address:08x}: los interruptores son de solo lectura")]
-    ReadOnlyDevice { address: u64 },
+    ReadOnlyDevice {
+        #[serde(serialize_with = "crate::wide::value")]
+        address: u64,
+    },
 }
 
 impl MemoryError {

@@ -44,6 +44,7 @@ pub struct TraceCell {
 pub struct TraceRow {
     /// Orden de búsqueda; crece con cada instrucción nueva.
     pub id: u64,
+    #[serde(serialize_with = "crate::wide::value")]
     pub pc: u64,
     pub word: Option<u32>,
     pub cells: Vec<TraceCell>,

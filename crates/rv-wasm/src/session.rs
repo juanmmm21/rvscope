@@ -159,7 +159,9 @@ pub struct Snapshot {
     pub isa: &'static str,
     pub status: Status,
     /// Registros y `pc` en el ancho de la base: en RV32 nunca pasan de 32 bits.
+    #[serde(serialize_with = "rv_core::wide::value")]
     pub pc: u64,
+    #[serde(serialize_with = "rv_core::wide::registers")]
     pub registers: [u64; 32],
     /// Registros escritos por lo que se retiró en el último paso, para resaltarlos.
     pub changed: Vec<u8>,
@@ -231,6 +233,7 @@ pub enum HaltKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HaltView {
+    #[serde(serialize_with = "rv_core::wide::value")]
     pub pc: u64,
     pub line: Option<usize>,
     pub kind: HaltKind,
@@ -250,6 +253,7 @@ pub struct StageSnapshot {
 /// de la fuente, para no tener que decodificar nada en JavaScript.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SlotSnapshot {
+    #[serde(serialize_with = "rv_core::wide::value")]
     pub pc: u64,
     pub word: Option<u32>,
     /// 2 si la palabra es una media palabra (comprimida) y 4 si no.
@@ -263,8 +267,11 @@ pub struct SlotSnapshot {
     pub control: Option<rv_core::Control>,
     pub rs1: Option<rv_core::Operand>,
     pub rs2: Option<rv_core::Operand>,
+    #[serde(serialize_with = "rv_core::wide::option")]
     pub result: Option<u64>,
+    #[serde(serialize_with = "rv_core::wide::option")]
     pub next_pc: Option<u64>,
+    #[serde(serialize_with = "rv_core::wide::option")]
     pub address: Option<u64>,
     pub data_access: Option<DataAccess>,
     pub register_write: Option<RegisterWrite>,
@@ -286,6 +293,7 @@ pub struct PipelineTable {
 /// identificador: tras un paso atrás la tabla se rehace y tiene que salir igual que antes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TableRow {
+    #[serde(serialize_with = "rv_core::wide::value")]
     pub pc: u64,
     /// Tal como se escribió (la forma comprimida, si lo es).
     pub text: Option<String>,
