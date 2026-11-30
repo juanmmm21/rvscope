@@ -97,3 +97,60 @@ fn shift_amounts_follow_the_base() {
         errors[1].message
     );
 }
+
+fn errors_with(source: &str, isa: Isa) -> Vec<AsmError> {
+    match assemble_with_isa(source, Layout::default(), isa) {
+        Ok(program) => panic!("debía fallar y ensambló: {:#?}", program.listing),
+        Err(errors) => errors,
+    }
+}
+
+#[test]
+fn compressed_instructions_of_the_other_base_are_an_error() {
+    // c.ld no existe en RV32C: error en el nombre, y reserva sus 2 bytes para que la etiqueta
+    // no se mueva.
+    let errors = errors_with("c.nop\n  c.ld a0, 8(a1)\nc.j fin\nfin: c.nop", Isa::RV32IMC);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        (errors[0].line, errors[0].column, errors[0].length),
+        (2, 3, 4)
+    );
+    assert_eq!(
+        errors[0].message,
+        "«c.ld» es una comprimida de RV64 y la ISA es RV32IMC"
+    );
+    // c.jal no existe en RV64C: en su hueco está c.addiw.
+    let errors = errors_with("c.jal fin\nfin: c.nop", Isa::RV64IMC);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].message,
+        "«c.jal» solo existe en RV32 y la ISA es RV64IMC"
+    );
+}
+
+#[test]
+fn rv64c_encodes_its_compressed_instructions() {
+    let program = match assemble_with_isa(
+        "c.ld a0, 8(a1)\nc.sd a0, 16(s1)\nc.addiw a0, 1\nc.subw a0, a1\nc.addw a0, a1\n\
+         c.ldsp ra, 24(sp)\nc.sdsp ra, 24(sp)\nc.slli a0, 32\nc.srli s0, 63",
+        Layout::default(),
+        Isa::RV64IMC,
+    ) {
+        Ok(program) => program,
+        Err(errors) => panic!("errores inesperados: {errors:#?}"),
+    };
+    let words: Vec<u32> = program.listing.iter().map(|entry| entry.word).collect();
+    assert_eq!(
+        words,
+        [
+            0x6588, 0xe888, 0x2505, 0x9d0d, 0x9d2d, 0x60e2, 0xec06, 0x1502, 0x907d
+        ]
+    );
+    let expanded = program.listing[5]
+        .instruction
+        .disassemble(0, RegisterStyle::Abi);
+    assert_eq!(expanded, "ld ra, 24(sp)");
+    // El mismo desplazamiento de 32 posiciones no cabe en RV32C.
+    let error = &errors_with("c.slli a0, 32", Isa::RV32IMC)[0];
+    assert!(error.message.contains("0 a 31"), "{}", error.message);
+}

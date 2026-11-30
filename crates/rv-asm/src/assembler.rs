@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use rv_isa::{CompressedSpec, Isa, Reg, find, find_compressed};
+use rv_isa::{Base, CompressedSpec, Isa, Reg, find, find_compressed};
 
 use crate::compress::{C_NOP, expand_compressed};
 use crate::error::{AsmError, LineError, LineResult, Span};
@@ -299,6 +299,17 @@ impl Assembler {
                     ),
                 ));
             }
+            if !spec.available_in(self.isa.base) {
+                self.reserve_failed(line, &statement);
+                let only = match self.isa.base {
+                    Base::Rv32 => "es una comprimida de RV64",
+                    Base::Rv64 => "solo existe en RV32",
+                };
+                return Err(LineError::new(
+                    statement.name_span,
+                    format!("«{}» {only} y la ISA es {}", spec.name, self.isa),
+                ));
+            }
             // Ya en la primera pasada, para que los errores de forma salgan aunque haya otros.
             let address = align_up(*self.size_mut(), alignment);
             let here = self.base(self.section).wrapping_add(address as u32);
@@ -561,7 +572,7 @@ impl Assembler {
             }
             ItemKind::Compressed(spec) => {
                 let emitted = expand_compressed(spec, &item.statement, item.address, &context)?;
-                let half = emitted.encode()?;
+                let half = emitted.encode(self.isa.base)?;
                 bytes.extend_from_slice(&half.to_le_bytes());
                 listing.push(ListingEntry {
                     address: item.address,

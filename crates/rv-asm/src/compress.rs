@@ -2,7 +2,7 @@
 //! gas. El ensamblador nunca comprime por su cuenta (ADR 0007): solo llegan aquí las sentencias
 //! que el usuario escribió como comprimidas.
 
-use rv_isa::{CMnemonic, COperands, CompressedInstruction, CompressedSpec, EncodeError, Reg};
+use rv_isa::{Base, CMnemonic, COperands, CompressedInstruction, CompressedSpec, EncodeError, Reg};
 
 use crate::error::{LineError, LineResult, Span};
 use crate::eval::Context;
@@ -19,9 +19,9 @@ pub struct CompressedEmitted {
 }
 
 impl CompressedEmitted {
-    /// Media palabra de la instrucción, o el error en el operando que lo provoca.
-    pub fn encode(&self) -> LineResult<u16> {
-        self.instruction.encode().map_err(|error| {
+    /// Media palabra de la instrucción en `base`, o el error en el operando que lo provoca.
+    pub fn encode(&self, base: Base) -> LineResult<u16> {
+        self.instruction.encode_for(base).map_err(|error| {
             let span = match &error {
                 EncodeError::RegisterNotCompressible { register, .. }
                 | EncodeError::RegisterNotAllowed { register, .. } => self
