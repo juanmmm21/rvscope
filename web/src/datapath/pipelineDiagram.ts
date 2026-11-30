@@ -141,7 +141,7 @@ export class PipelineDiagram {
     const pc = box(units, b.pc, 'PC');
     const adder = box(units, b.adder, '');
     text(adder, b.adder.x + b.adder.width / 2, b.adder.y + 29, 'dp-symbol', 'middle', '+4');
-    const instructions = box(units, b.instructions, 'Mem. instrucciones');
+    const instructions = box(units, b.instructions, 'Mem. instr.');
     const control = box(units, b.control, 'Control');
     const registers = box(units, b.registers, 'Registros');
     const immediate = box(units, b.immediate, 'Inmediato');

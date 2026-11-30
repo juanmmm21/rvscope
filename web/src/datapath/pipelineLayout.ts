@@ -515,7 +515,8 @@ const DIRECT_WIRES: Partial<Readonly<Record<PipelineWireId, Paths>>> = {
 
 const COMMON_LABELS: Partial<Readonly<Record<PipelineWireId, LabelSpot>>> = {
   next_pc: { x: 22, y: 320, anchor: 'start' },
-  if_pc_plus_4: { x: 245, y: 112, anchor: 'middle' },
+  // Debajo del cable y pegada a IF/ID: encima la pisaba el tramo que sube hacia el multiplexor del PC.
+  if_pc_plus_4: { x: 274, y: 133, anchor: 'end' },
   id_rs1: { x: 458, y: 209, anchor: 'start' },
   id_rs2: { x: 458, y: 299, anchor: 'start' },
   id_immediate: { x: 458, y: 398, anchor: 'start' },
