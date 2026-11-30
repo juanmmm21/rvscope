@@ -1,6 +1,6 @@
 //! Contrato común de los modelos de procesador y lo que cuentan de cada ciclo.
 
-use rv_isa::{DecodeError, Instruction, Reg};
+use rv_isa::{CompressedInstruction, DecodeError, Instruction, Reg};
 use serde::Serialize;
 use thiserror::Error;
 
@@ -62,12 +62,23 @@ pub struct DataAccess {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Retired {
     pub pc: u32,
+    /// Bits leídos; en una comprimida, la media palabra en los 16 bits bajos.
     pub word: u32,
+    /// Lo que se ejecutó: en una comprimida, su expansión de 32 bits.
     pub instruction: Instruction,
     pub next_pc: u32,
+    /// La forma comprimida tal como se escribió, si lo era (ADR 0007).
+    pub compressed: Option<CompressedInstruction>,
     /// `None` si la instrucción no escribe registro o escribe en `x0`.
     pub register_write: Option<RegisterWrite>,
     pub data_access: Option<DataAccess>,
+}
+
+impl Retired {
+    /// Bytes que ocupa la instrucción: 2 si es comprimida y 4 si no.
+    pub fn length(&self) -> u32 {
+        if self.compressed.is_some() { 2 } else { 4 }
+    }
 }
 
 /// Contadores de la ejecución. Los ciclos en que el programa espera entrada no cuentan, ni

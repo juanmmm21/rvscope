@@ -8,7 +8,7 @@
 use rv_asm::Program;
 use rv_isa::Reg;
 
-use crate::exec::execute;
+use crate::exec::{Placement, execute};
 use crate::map::MapError;
 use crate::pipeline::{
     Bypass, Fetched, Latch, Uop, WriteBack, decode, fetch, memory_stage, write_back,
@@ -153,7 +153,13 @@ impl FiveStage {
         uop.rs1 = rs1;
         uop.rs2 = rs2;
         let bypasses = [rs1_bypass, rs2_bypass];
-        match execute(uop.operation, &uop.instruction, uop.pc, uop.rs1, uop.rs2) {
+        match execute(
+            uop.operation,
+            &uop.instruction,
+            Placement::word(uop.pc),
+            uop.rs1,
+            uop.rs2,
+        ) {
             Ok(execution) => {
                 uop.next_pc = execution.next_pc;
                 uop.result = execution.result;

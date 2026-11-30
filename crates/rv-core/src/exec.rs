@@ -2,7 +2,7 @@
 //! todos los modelos de procesador, así que el resultado de una operación no puede divergir
 //! entre ellos; lo único que cambia de un modelo a otro es cuándo se calcula.
 
-use rv_isa::{Instruction, Mnemonic};
+use rv_isa::{CompressedInstruction, DecodeError, Instruction, Isa, Mnemonic, is_compressed};
 use serde::Serialize;
 
 use crate::memory::{AccessKind, Memory, Width};
@@ -203,6 +203,66 @@ impl Operation {
     }
 }
 
+/// Instrucción decodificada lista para ejecutar. Una comprimida se ejecuta como su expansión
+/// (ADR 0007): solo cambia cuánto avanza el `pc` y lo que se enseña.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Decoded {
+    pub instruction: Instruction,
+    pub compressed: Option<CompressedInstruction>,
+}
+
+impl Decoded {
+    /// Decodifica lo que devuelve `Memory::fetch_instruction` con la misma ISA. Sin C, una
+    /// palabra con los dos bits bajos distintos de `11` es ilegal, como hasta ahora.
+    pub fn decode(word: u32, isa: Isa) -> Result<Decoded, DecodeError> {
+        let half = word as u16;
+        if isa.compressed && is_compressed(half) {
+            let compressed = CompressedInstruction::decode(half)?;
+            return Ok(Decoded {
+                instruction: compressed.expand(),
+                compressed: Some(compressed),
+            });
+        }
+        Ok(Decoded {
+            instruction: Instruction::decode(word)?,
+            compressed: None,
+        })
+    }
+
+    /// Bytes que ocupa: 2 si es comprimida y 4 si no.
+    pub fn length(&self) -> u32 {
+        if self.compressed.is_some() { 2 } else { 4 }
+    }
+}
+
+/// Dónde está la instrucción que se ejecuta: su dirección, cuántos bytes ocupa (el enlace y el
+/// `pc` siguiente son `pc + length`) y el alineamiento que la ISA pide a los destinos de salto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub pc: u32,
+    pub length: u32,
+    pub alignment: u32,
+}
+
+impl Placement {
+    /// Instrucción de 4 bytes en RV32IM, sin la extensión C.
+    pub fn word(pc: u32) -> Placement {
+        Placement {
+            pc,
+            length: 4,
+            alignment: Isa::RV32IM.instruction_alignment(),
+        }
+    }
+
+    pub fn of(pc: u32, decoded: &Decoded, isa: Isa) -> Placement {
+        Placement {
+            pc,
+            length: decoded.length(),
+            alignment: isa.instruction_alignment(),
+        }
+    }
+}
+
 /// Lo que sale de la etapa de ejecución: siguiente `pc`, resultado de la ALU (o el enlace de
 /// `jal`/`jalr`) y, en cargas y almacenamientos, la dirección efectiva.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -217,12 +277,14 @@ pub struct Execution {
 pub fn execute(
     operation: Operation,
     instruction: &Instruction,
-    pc: u32,
+    placement: Placement,
     rs1: u32,
     rs2: u32,
 ) -> Result<Execution, Trap> {
+    let Placement { pc, length, .. } = placement;
+    let jump_target = |target: u32| jump_target(target, placement.alignment);
     let imm = instruction.imm as u32;
-    let link = pc.wrapping_add(4);
+    let link = pc.wrapping_add(length);
     let mut execution = Execution {
         next_pc: link,
         result: None,
@@ -296,9 +358,10 @@ pub fn access_memory(
 }
 
 /// Sin la extensión C, saltar a una dirección que no es múltiplo de 4 es una excepción de la
-/// propia instrucción de salto, no de la búsqueda siguiente.
-fn jump_target(target: u32) -> Result<u32, Trap> {
-    if target % 4 == 0 {
+/// propia instrucción de salto, no de la búsqueda siguiente. Con C basta con que sea par, y eso
+/// ya lo garantizan los inmediatos de los saltos y el bit que limpia `jalr`.
+fn jump_target(target: u32, alignment: u32) -> Result<u32, Trap> {
+    if target % alignment == 0 {
         Ok(target)
     } else {
         Err(Trap::MisalignedTarget { target })

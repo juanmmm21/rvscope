@@ -2,9 +2,9 @@
 //! Es la referencia arquitectónica con la que se comparan los modelos segmentados.
 
 use rv_asm::Program;
-use rv_isa::{Instruction, Reg};
+use rv_isa::Reg;
 
-use crate::exec::{Operation, access_memory, execute};
+use crate::exec::{Decoded, Operation, Placement, access_memory, execute};
 use crate::map::MapError;
 use crate::processor::{Halt, Processor, RegisterWrite, Retired, Stats, Trap};
 use crate::state::ArchState;
@@ -57,15 +57,17 @@ impl SingleCycle {
     fn execute(&mut self) -> Result<Executed, Trap> {
         let state = &mut self.state;
         let pc = state.pc;
-        let word = state.memory.fetch(pc)?;
-        let instruction = Instruction::decode(word)?;
+        let word = state.memory.fetch_instruction(pc, state.isa)?;
+        let decoded = Decoded::decode(word, state.isa)?;
+        let instruction = decoded.instruction;
         let operation = Operation::of(instruction.mnemonic);
         if operation == Operation::Ebreak {
             return Err(Trap::Breakpoint);
         }
         let rs1 = state.registers.read(instruction.rs1);
         let rs2 = state.registers.read(instruction.rs2);
-        let execution = execute(operation, &instruction, pc, rs1, rs2)?;
+        let placement = Placement::of(pc, &decoded, state.isa);
+        let execution = execute(operation, &instruction, placement, rs1, rs2)?;
 
         let mut result = execution.result;
         let mut data_access = None;
@@ -111,6 +113,7 @@ impl SingleCycle {
                 word,
                 instruction,
                 next_pc: execution.next_pc,
+                compressed: decoded.compressed,
                 register_write: register_write.or(ecall_write),
                 data_access,
             },
@@ -185,7 +188,7 @@ impl Processor for SingleCycle {
             Err(trap) => {
                 // La instrucción que falla no deja nada calculado: se enseña con lo que se
                 // pueda buscar y decodificar de ella.
-                let mut slot = match self.state.memory.fetch(pc) {
+                let mut slot = match self.state.memory.fetch_instruction(pc, self.state.isa) {
                     Ok(word) => Slot::fetched(pc, word, SlotState::Active),
                     Err(_) => Slot::fault(pc, trap, SlotState::Active),
                 };
@@ -529,6 +532,95 @@ mod tests {
         cpu.run(10);
         assert_eq!(cpu.halt().map(|halt| halt.trap), Some(Trap::EndOfInput));
         assert_eq!(cpu.stats().retired, 1);
+    }
+
+    fn boot_c(source: &str) -> SingleCycle {
+        let layout = rv_asm::Layout::default();
+        let program = rv_asm::assemble_with_isa(source, layout, rv_isa::Isa::RV32IMC).unwrap();
+        SingleCycle::new(&program).unwrap()
+    }
+
+    #[test]
+    fn compressed_instructions_advance_two_bytes_and_retire_their_expansion() {
+        let mut cpu = boot_c("c.li a0, 5\naddi a1, a0, 1\nc.add a0, a1\nebreak\n");
+        let li = cpu.step()[0];
+        assert_eq!((li.pc, li.next_pc, li.length()), (0, 2, 2));
+        assert_eq!(li.word, 0x4515);
+        assert_eq!(
+            li.compressed.map(|c| c.mnemonic.name()),
+            Some("c.li"),
+            "{li:?}"
+        );
+        assert_eq!(li.instruction.mnemonic, rv_isa::Mnemonic::Addi);
+        // Una de 32 bits que empieza en una dirección múltiplo de 2 pero no de 4.
+        let addi = cpu.step()[0];
+        assert_eq!((addi.pc, addi.next_pc, addi.length()), (2, 6, 4));
+        assert_eq!(addi.compressed, None);
+        let add = cpu.step()[0];
+        assert_eq!((add.pc, add.next_pc), (6, 8));
+        assert_eq!(read(&cpu, "a0"), 11);
+        assert_eq!(
+            cpu.run(10),
+            RunOutcome::Halted(Halt {
+                pc: 8,
+                trap: Trap::Breakpoint
+            })
+        );
+    }
+
+    #[test]
+    fn compressed_links_point_two_bytes_ahead_and_targets_need_only_be_even() {
+        // c.jalr enlaza con pc + 2 y salta a 10, que con C es un destino válido.
+        let mut cpu = boot_c("li t0, 10\nc.jalr t0\nc.li a0, 1\nc.li a0, 2\nc.li a1, 3\nebreak\n");
+        assert!(matches!(
+            cpu.run(10),
+            RunOutcome::Halted(Halt { pc: 12, .. })
+        ));
+        assert_eq!(
+            (read(&cpu, "ra"), read(&cpu, "a0"), read(&cpu, "a1")),
+            (6, 0, 3)
+        );
+        // jal de 32 bits tras una comprimida: enlaza con pc + 4 aunque pc % 4 == 2.
+        let mut cpu = boot_c("c.nop\njal f\nebreak\nf: c.jr ra\n");
+        assert!(matches!(
+            cpu.run(10),
+            RunOutcome::Halted(Halt { pc: 6, .. })
+        ));
+        assert_eq!(read(&cpu, "ra"), 6);
+        assert_eq!(cpu.stats().retired, 3);
+    }
+
+    #[test]
+    fn illegal_compressed_words_and_split_fetches_stop_with_a_message() {
+        let mut cpu = boot_c("c.nop\n.half 0\n");
+        cpu.run(10);
+        assert_eq!(
+            cpu.halt(),
+            Some(Halt {
+                pc: 2,
+                trap: Trap::Decode(DecodeError::IllegalCompressed(0))
+            })
+        );
+        // Media instrucción de 32 bits al final del código: la otra mitad cae fuera.
+        let mut cpu = boot_c("c.nop\n.half 0x0513\n");
+        cpu.run(10);
+        assert_eq!(
+            cpu.halt(),
+            Some(Halt {
+                pc: 2,
+                trap: Trap::Memory(MemoryError::Unmapped {
+                    address: 4,
+                    access: AccessKind::Fetch
+                })
+            })
+        );
+        // Sin C, lo mismo que antes: una palabra con forma de comprimida se rechaza como tal.
+        let mut cpu = boot(".word 0x00004515\n");
+        cpu.run(1);
+        assert_eq!(
+            cpu.halt().map(|halt| halt.trap),
+            Some(Trap::Decode(DecodeError::Compressed(0x4515)))
+        );
     }
 
     #[test]
