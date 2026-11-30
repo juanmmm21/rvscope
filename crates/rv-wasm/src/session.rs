@@ -675,8 +675,8 @@ impl Session {
             .collect();
         registers.push("fp");
         Vocabulary {
-            // Las comprimidas se resaltan aunque C no esté activada: el ensamblador las reconoce
-            // y explica que falta la extensión.
+            // Las comprimidas y las de RV64 se resaltan aunque la ISA no las tenga: el
+            // ensamblador las reconoce y explica qué falta.
             instructions: INSTRUCTIONS
                 .iter()
                 .map(|spec| spec.name)

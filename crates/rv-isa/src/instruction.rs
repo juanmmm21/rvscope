@@ -4,6 +4,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use crate::format::Format;
+use crate::isa::Base;
 use crate::register::{Reg, RegisterStyle};
 use crate::table::{INSTRUCTIONS, InstructionSpec, Mnemonic, Operands};
 
@@ -64,6 +65,8 @@ pub enum EncodeError {
     },
     #[error("{mnemonic}: el destino y el primer operando tienen que ser el mismo registro")]
     TiedRegisters { mnemonic: &'static str },
+    #[error("{mnemonic}: es una instrucción de RV64 y la base es RV32")]
+    NeedsRv64 { mnemonic: &'static str },
 }
 
 /// Valor de los bits `high..=low` de `word`, ya desplazado a la posición 0.
@@ -78,10 +81,13 @@ const fn sign_extend(value: u32, width: u32) -> i32 {
 }
 
 /// Inmediato tal como lo usa el hardware, según el formato y la forma de los operandos.
-fn immediate_from_word(spec: &InstructionSpec, word: u32) -> i32 {
+fn immediate_from_word(spec: &InstructionSpec, word: u32, base: Base) -> i32 {
     match (spec.format, spec.operands) {
         (Format::R, _) | (_, Operands::None) => 0,
-        (Format::I, Operands::RdRs1Shamt) => bits(word, 24, 20) as i32,
+        (Format::I, Operands::RdRs1Shamt) => {
+            let width = spec.shamt_bits(base).unwrap_or(5);
+            bits(word, 19 + width, 20) as i32
+        }
         (Format::I, Operands::Fence) => bits(word, 31, 20) as i32,
         (Format::I, _) => sign_extend(bits(word, 31, 20), 12),
         (Format::S, _) => sign_extend((bits(word, 31, 25) << 5) | bits(word, 11, 7), 12),
@@ -103,9 +109,9 @@ fn immediate_from_word(spec: &InstructionSpec, word: u32) -> i32 {
     }
 }
 
-fn matches(spec: &InstructionSpec, word: u32) -> bool {
+fn matches(spec: &InstructionSpec, word: u32, base: Base) -> bool {
     let encoding = &spec.encoding;
-    if bits(word, 6, 0) != u32::from(encoding.opcode) {
+    if !spec.available_in(base) || bits(word, 6, 0) != u32::from(encoding.opcode) {
         return false;
     }
     if encoding
@@ -114,9 +120,15 @@ fn matches(spec: &InstructionSpec, word: u32) -> bool {
     {
         return false;
     }
+    // Con `shamt` de 6 bits, el bit 25 es del desplazamiento y lo fijo es `funct7 >> 1`.
+    let funct_low = if spec.shamt_bits(base) == Some(6) {
+        26
+    } else {
+        25
+    };
     if encoding
         .funct7
-        .is_some_and(|f7| bits(word, 31, 25) != u32::from(f7))
+        .is_some_and(|f7| bits(word, 31, funct_low) != u32::from(f7) >> (funct_low - 25))
     {
         return false;
     }
@@ -169,15 +181,22 @@ impl Instruction {
         self.mnemonic.spec()
     }
 
+    /// Decodifica una palabra de RV32.
     pub fn decode(word: u32) -> Result<Instruction, DecodeError> {
+        Instruction::decode_for(word, Base::Rv32)
+    }
+
+    /// Decodifica una palabra de `base`: en RV32, las de RV64 y los `shamt` de más de 31 son
+    /// ilegales.
+    pub fn decode_for(word: u32, base: Base) -> Result<Instruction, DecodeError> {
         if word & 0b11 != 0b11 {
             return Err(DecodeError::Compressed((word & 0xffff) as u16));
         }
         let spec = INSTRUCTIONS
             .iter()
-            .find(|spec| matches(spec, word))
+            .find(|spec| matches(spec, word, base))
             .ok_or(DecodeError::Illegal(word))?;
-        let imm = immediate_from_word(spec, word);
+        let imm = immediate_from_word(spec, word, base);
         let rd_field = Reg::from_field(bits(word, 11, 7));
         let rs1_field = Reg::from_field(bits(word, 19, 15));
         let rs2_field = Reg::from_field(bits(word, 24, 20));
@@ -190,8 +209,20 @@ impl Instruction {
         Ok(Instruction::new(spec.mnemonic, rd, rs1, rs2, imm))
     }
 
+    /// Codifica para RV32.
     pub fn encode(&self) -> Result<u32, EncodeError> {
+        self.encode_for(Base::Rv32)
+    }
+
+    /// Codifica para `base`: una de RV64 en RV32 es [`EncodeError::NeedsRv64`], y el `shamt`
+    /// llega hasta 63 en los desplazamientos de RV64.
+    pub fn encode_for(&self, base: Base) -> Result<u32, EncodeError> {
         let spec = self.spec();
+        if !spec.available_in(base) {
+            return Err(EncodeError::NeedsRv64 {
+                mnemonic: spec.name,
+            });
+        }
         let encoding = &spec.encoding;
         let opcode = u32::from(encoding.opcode);
         let funct3 = u32::from(encoding.funct3.unwrap_or(0)) << 12;
@@ -204,7 +235,8 @@ impl Instruction {
         let word = match (spec.format, spec.operands) {
             (Format::R, _) => funct7 | rs2 | rs1 | funct3 | rd | opcode,
             (Format::I, Operands::RdRs1Shamt) => {
-                check_range(spec, imm, 0, 31)?;
+                let width = spec.shamt_bits(base).unwrap_or(5);
+                check_range(spec, imm, 0, (1 << width) - 1)?;
                 funct7 | (imm_bits << 20) | rs1 | funct3 | rd | opcode
             }
             (Format::I, Operands::None) => {
@@ -385,9 +417,12 @@ mod tests {
         );
     }
 
-    fn sample_immediates(spec: &InstructionSpec) -> Vec<i32> {
+    fn sample_immediates(spec: &InstructionSpec, base: Base) -> Vec<i32> {
         match (spec.format, spec.operands) {
             (Format::R, _) | (Format::I, Operands::None) => vec![0],
+            (Format::I, Operands::RdRs1Shamt) if spec.shamt_bits(base) == Some(6) => {
+                vec![0, 1, 31, 32, 33, 63]
+            }
             (Format::I, Operands::RdRs1Shamt) => vec![0, 1, 17, 31],
             (Format::I, Operands::Fence) => vec![0xff, 0x33, 0],
             (Format::I | Format::S, _) => vec![-2048, -1, 0, 1, 2047, 1234, -777],
@@ -399,24 +434,110 @@ mod tests {
 
     #[test]
     fn encode_then_decode_round_trips_every_instruction() {
-        for spec in &INSTRUCTIONS {
-            for imm in sample_immediates(spec) {
-                let (rd, rs1, rs2) = match (spec.format, spec.operands) {
-                    (_, Operands::None) => (reg(0), reg(0), reg(0)),
-                    (Format::R, _) => (reg(5), reg(17), reg(31)),
-                    (Format::I, _) => (reg(31), reg(1), reg(0)),
-                    (Format::S | Format::B, _) => (reg(0), reg(9), reg(30)),
-                    (Format::U | Format::J, _) => (reg(12), reg(0), reg(0)),
-                };
-                let original = Instruction::new(spec.mnemonic, rd, rs1, rs2, imm);
-                let word = original.encode();
-                assert!(word.is_ok(), "{} {imm}: {word:?}", spec.name);
-                let decoded = word
-                    .map_err(|_| DecodeError::Illegal(0))
-                    .and_then(Instruction::decode);
-                assert_eq!(decoded, Ok(original), "{} {imm}", spec.name);
+        for base in [Base::Rv32, Base::Rv64] {
+            for spec in INSTRUCTIONS.iter().filter(|spec| spec.available_in(base)) {
+                for imm in sample_immediates(spec, base) {
+                    let (rd, rs1, rs2) = match (spec.format, spec.operands) {
+                        (_, Operands::None) => (reg(0), reg(0), reg(0)),
+                        (Format::R, _) => (reg(5), reg(17), reg(31)),
+                        (Format::I, _) => (reg(31), reg(1), reg(0)),
+                        (Format::S | Format::B, _) => (reg(0), reg(9), reg(30)),
+                        (Format::U | Format::J, _) => (reg(12), reg(0), reg(0)),
+                    };
+                    let original = Instruction::new(spec.mnemonic, rd, rs1, rs2, imm);
+                    let word = original.encode_for(base);
+                    assert!(word.is_ok(), "{base:?} {} {imm}: {word:?}", spec.name);
+                    let decoded = word
+                        .map_err(|_| DecodeError::Illegal(0))
+                        .and_then(|word| Instruction::decode_for(word, base));
+                    assert_eq!(decoded, Ok(original), "{base:?} {} {imm}", spec.name);
+                }
             }
         }
+    }
+
+    // Todo lo de RV32 se codifica igual en RV64: lo único que cambia son los `shamt` de más de
+    // 31, que en RV32 no existen.
+    #[test]
+    fn rv32_words_mean_the_same_in_rv64() {
+        for spec in INSTRUCTIONS
+            .iter()
+            .filter(|spec| spec.available_in(Base::Rv32))
+        {
+            for imm in sample_immediates(spec, Base::Rv32) {
+                let rd = if spec.operands == Operands::None {
+                    0
+                } else {
+                    7
+                };
+                let original = Instruction::new(spec.mnemonic, reg(rd), reg(0), reg(0), imm);
+                let (Ok(word32), Ok(word64)) = (
+                    original.encode_for(Base::Rv32),
+                    original.encode_for(Base::Rv64),
+                ) else {
+                    continue;
+                };
+                assert_eq!(word32, word64, "{} {imm}", spec.name);
+                assert_eq!(
+                    Instruction::decode_for(word32, Base::Rv64),
+                    Instruction::decode(word32),
+                    "{} {imm}",
+                    spec.name
+                );
+            }
+        }
+    }
+
+    /// Palabras de RV64 comprobadas a mano con la especificación.
+    #[test]
+    fn decodes_known_rv64_words() {
+        let cases: [(u32, &str); 9] = [
+            (0x0081_3503, "ld a0, 8(sp)"),
+            (0x0011_3423, "sd ra, 8(sp)"),
+            (0x0045_6283, "lwu t0, 4(a0)"),
+            (0x0015_051b, "addiw a0, a0, 1"),
+            (0x00b5_053b, "addw a0, a0, a1"),
+            (0x02b5_053b, "mulw a0, a0, a1"),
+            (0x03f5_1513, "slli a0, a0, 63"),
+            (0x4205_5513, "srai a0, a0, 32"),
+            (0x0215_1513, "slli a0, a0, 33"),
+        ];
+        for (word, text) in cases {
+            let decoded = Instruction::decode_for(word, Base::Rv64);
+            assert_eq!(
+                decoded.map(|i| i.disassemble(0, RegisterStyle::Abi)),
+                Ok(text.to_owned()),
+                "0x{word:08x}"
+            );
+            if !text.starts_with("sl") && !text.starts_with("sr") {
+                assert_eq!(Instruction::decode(word), Err(DecodeError::Illegal(word)));
+            }
+        }
+        // `slliw` con el bit 25 a uno está reservado también en RV64.
+        assert_eq!(
+            Instruction::decode_for(0x0215_151b, Base::Rv64),
+            Err(DecodeError::Illegal(0x0215_151b))
+        );
+    }
+
+    #[test]
+    fn rv64_instructions_do_not_encode_in_rv32() {
+        let ld = Instruction::new(M::Ld, reg(10), reg(2), reg(0), 8);
+        assert_eq!(ld.encode(), Err(EncodeError::NeedsRv64 { mnemonic: "ld" }));
+        assert_eq!(ld.encode_for(Base::Rv64), Ok(0x0081_3503));
+        let slli = Instruction::new(M::Slli, reg(1), reg(1), reg(0), 63);
+        assert!(slli.encode().is_err());
+        assert!(slli.encode_for(Base::Rv64).is_ok());
+        let too_far = Instruction::new(M::Slli, reg(1), reg(1), reg(0), 64);
+        assert!(matches!(
+            too_far.encode_for(Base::Rv64),
+            Err(EncodeError::ImmediateOutOfRange { max: 63, .. })
+        ));
+        let slliw = Instruction::new(M::Slliw, reg(1), reg(1), reg(0), 32);
+        assert!(matches!(
+            slliw.encode_for(Base::Rv64),
+            Err(EncodeError::ImmediateOutOfRange { max: 31, .. })
+        ));
     }
 
     #[test]

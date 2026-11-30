@@ -331,7 +331,11 @@ fn check_wires(name: &str, slot: &Slot) -> usize {
             assert!(matches!(alu.function, AluFunction::Compare(_)), "{name}");
             assert!(alu.out <= 1, "{name}");
         }
-        Operation::Jal | Operation::Fence | Operation::Ecall | Operation::Ebreak => {
+        Operation::Jal
+        | Operation::Fence
+        | Operation::Ecall
+        | Operation::Ebreak
+        | Operation::Rv64Only => {
             assert_eq!(alu, None, "{name}");
         }
     }

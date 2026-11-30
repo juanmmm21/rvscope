@@ -165,7 +165,11 @@ fn alu_wires(
                 out: u32::from(cond.taken(a, b)),
             }
         }
-        Operation::Jal | Operation::Fence | Operation::Ecall | Operation::Ebreak => return None,
+        Operation::Jal
+        | Operation::Fence
+        | Operation::Ecall
+        | Operation::Ebreak
+        | Operation::Rv64Only => return None,
     };
     Some(wires)
 }

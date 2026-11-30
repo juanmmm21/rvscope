@@ -87,7 +87,8 @@ impl Control {
             | Operation::Jal
             | Operation::Fence
             | Operation::Ecall
-            | Operation::Ebreak => (false, false),
+            | Operation::Ebreak
+            | Operation::Rv64Only => (false, false),
         };
         let alu_source = match operation {
             Operation::Alu(_, source) => Some(source),
@@ -97,7 +98,11 @@ impl Control {
             | Operation::Jalr
             | Operation::Load(_)
             | Operation::Store(_) => Some(AluSource::Immediate),
-            Operation::Jal | Operation::Fence | Operation::Ecall | Operation::Ebreak => None,
+            Operation::Jal
+            | Operation::Fence
+            | Operation::Ecall
+            | Operation::Ebreak
+            | Operation::Rv64Only => None,
         };
         let write_source = match operation {
             Operation::Alu(..) | Operation::Lui | Operation::Auipc => Some(WriteSource::Alu),
@@ -107,7 +112,8 @@ impl Control {
             | Operation::Store(_)
             | Operation::Fence
             | Operation::Ecall
-            | Operation::Ebreak => None,
+            | Operation::Ebreak
+            | Operation::Rv64Only => None,
         };
         Control {
             operation,

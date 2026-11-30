@@ -2,7 +2,7 @@
 //! todos los modelos de procesador, así que el resultado de una operación no puede divergir
 //! entre ellos; lo único que cambia de un modelo a otro es cuándo se calcula.
 
-use rv_isa::{CompressedInstruction, DecodeError, Instruction, Isa, Mnemonic, is_compressed};
+use rv_isa::{Base, CompressedInstruction, DecodeError, Instruction, Isa, Mnemonic, is_compressed};
 use serde::Serialize;
 
 use crate::memory::{AccessKind, Memory, Width};
@@ -141,6 +141,9 @@ pub enum Operation {
     Fence,
     Ecall,
     Ebreak,
+    /// Instrucción que solo existe en RV64. Los modelos son todavía de 32 bits y decodifican con
+    /// la base RV32, que no la deja pasar; si aun así llega, es una instrucción ilegal.
+    Rv64Only,
 }
 
 impl Operation {
@@ -199,6 +202,23 @@ impl Operation {
             M::Divu => O::Alu(A::Divu, Reg),
             M::Rem => O::Alu(A::Rem, Reg),
             M::Remu => O::Alu(A::Remu, Reg),
+            M::Lwu
+            | M::Ld
+            | M::Sd
+            | M::Addiw
+            | M::Slliw
+            | M::Srliw
+            | M::Sraiw
+            | M::Addw
+            | M::Subw
+            | M::Sllw
+            | M::Srlw
+            | M::Sraw
+            | M::Mulw
+            | M::Divw
+            | M::Divuw
+            | M::Remw
+            | M::Remuw => O::Rv64Only,
         }
     }
 }
@@ -310,6 +330,10 @@ pub fn execute(
         // Con un solo hilo y sin cachés todavía, `fence` no tiene nada que ordenar; `ecall` y
         // `ebreak` los atiende cada modelo en su punto de retirada.
         Operation::Fence | Operation::Ecall | Operation::Ebreak => {}
+        Operation::Rv64Only => {
+            let word = instruction.encode_for(Base::Rv64).unwrap_or_default();
+            return Err(Trap::Decode(DecodeError::Illegal(word)));
+        }
     }
     Ok(execution)
 }
@@ -429,6 +453,40 @@ mod tests {
         assert_eq!(lb.extend(0x7f), 0x7f);
         assert_eq!(lh.extend(0x8000), 0xffff_8000);
         assert_eq!(lhu.extend(0x8000), 0x8000);
+    }
+
+    // Ningún modelo es aún de 64 bits: una de RV64 que llegase a ejecutarse para con
+    // «instrucción ilegal», como si la hubiese rechazado el decodificador de RV32.
+    #[test]
+    fn rv64_only_instructions_are_illegal_in_a_32_bit_core() {
+        for spec in INSTRUCTIONS.iter().filter(|spec| spec.base == Base::Rv64) {
+            assert_eq!(
+                Operation::of(spec.mnemonic),
+                Operation::Rv64Only,
+                "{}",
+                spec.name
+            );
+        }
+        let ld = Instruction::new(
+            Mnemonic::Ld,
+            rv_isa::Reg::A0,
+            rv_isa::Reg::SP,
+            rv_isa::Reg::ZERO,
+            8,
+        );
+        let placement = Placement {
+            pc: 0,
+            length: 4,
+            alignment: 4,
+        };
+        assert_eq!(
+            execute(Operation::Rv64Only, &ld, placement, 0, 0),
+            Err(Trap::Decode(DecodeError::Illegal(0x0081_3503)))
+        );
+        assert_eq!(
+            Decoded::decode(0x0081_3503, Isa::RV32IMC),
+            Err(DecodeError::Illegal(0x0081_3503))
+        );
     }
 
     #[test]

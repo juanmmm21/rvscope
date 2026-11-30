@@ -5,15 +5,16 @@
 use rv_asm::{DIRECTIVES, DirectiveSpec, Layout, assemble, assemble_with_isa};
 use rv_core::{SYSCALLS, SyscallInfo};
 use rv_isa::{
-    CFormat, COMPRESSED_INSTRUCTIONS, CompressedField, CompressedSpec, EncodedField, Extension,
-    Format, Group, INSTRUCTIONS, InstructionSpec, Isa, PSEUDO_INSTRUCTIONS, PseudoSpec, REGISTERS,
-    RegisterInfo,
+    Base, CFormat, COMPRESSED_INSTRUCTIONS, CompressedField, CompressedSpec, EncodedField,
+    Extension, Format, Group, INSTRUCTIONS, InstructionSpec, Isa, PSEUDO_INSTRUCTIONS, PseudoSpec,
+    REGISTERS, RegisterInfo,
 };
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct CheatSheet {
-    /// En el orden de [`Group::ALL`] y, dentro de cada grupo, en el de la tabla.
+    /// En el orden de [`Group::ALL`] y, dentro de cada grupo, en el de la tabla. De momento
+    /// solo las de RV32: las de RV64 entran con la web de 64 bits, cuando se puedan ejecutar.
     pub groups: Vec<CheatGroup>,
     /// Extensión C, en el orden de su tabla. Siempre está, aunque la ISA elegida no la tenga: la
     /// chuleta es la de todo lo que rvscope admite.
@@ -72,10 +73,11 @@ pub fn cheat_sheet() -> CheatSheet {
             title: group.title(),
             instructions: INSTRUCTIONS
                 .iter()
-                .filter(|spec| spec.group == group)
+                .filter(|spec| spec.group == group && spec.available_in(Base::Rv32))
                 .map(cheat_instruction)
                 .collect(),
         })
+        .filter(|group| !group.instructions.is_empty())
         .collect();
     CheatSheet {
         groups,
@@ -160,13 +162,22 @@ mod tests {
                 );
             }
         }
-        assert_eq!(seen.len(), INSTRUCTIONS.len());
+        let rv32 = INSTRUCTIONS
+            .iter()
+            .filter(|spec| spec.available_in(Base::Rv32))
+            .count();
+        assert_eq!(seen.len(), rv32);
+        assert_eq!(rv32, 48);
     }
 
     #[test]
     fn groups_follow_the_display_order() {
         let ids: Vec<Group> = cheat_sheet().groups.iter().map(|group| group.id).collect();
-        assert_eq!(ids, Group::ALL.to_vec());
+        let without_rv64: Vec<Group> = Group::ALL
+            .into_iter()
+            .filter(|&group| group != Group::Rv64)
+            .collect();
+        assert_eq!(ids, without_rv64);
     }
 
     #[test]

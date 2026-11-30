@@ -4,8 +4,10 @@
 use serde::Serialize;
 
 use crate::format::Format;
+use crate::isa::Base;
 
-/// Instrucciones reales (no pseudoinstrucciones) de RV32I y la extensión M.
+/// Instrucciones reales (no pseudoinstrucciones) de RV32I y RV64I con la extensión M. Las de
+/// 64 bits van al final para no mover las de siempre.
 /// El orden coincide con el de [`INSTRUCTIONS`]; un test lo vigila.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -58,11 +60,28 @@ pub enum Mnemonic {
     Divu,
     Rem,
     Remu,
+    Lwu,
+    Ld,
+    Sd,
+    Addiw,
+    Slliw,
+    Srliw,
+    Sraiw,
+    Addw,
+    Subw,
+    Sllw,
+    Srlw,
+    Sraw,
+    Mulw,
+    Divw,
+    Divuw,
+    Remw,
+    Remuw,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub enum Extension {
-    /// Base entera de 32 bits.
+    /// Base entera (de 32 o de 64 bits: lo dice [`InstructionSpec::base`]).
     I,
     /// Multiplicación y división enteras.
     M,
@@ -84,10 +103,12 @@ pub enum Group {
     Multiply,
     Divide,
     System,
+    /// Las que solo existen en RV64: dobles palabras y operaciones sobre palabras de 32 bits.
+    Rv64,
 }
 
 impl Group {
-    pub const ALL: [Group; 12] = [
+    pub const ALL: [Group; 13] = [
         Group::Arithmetic,
         Group::Logical,
         Group::Shift,
@@ -100,6 +121,7 @@ impl Group {
         Group::Multiply,
         Group::Divide,
         Group::System,
+        Group::Rv64,
     ];
 
     pub fn title(self) -> &'static str {
@@ -116,6 +138,7 @@ impl Group {
             Group::Multiply => "Multiplicación (M)",
             Group::Divide => "División (M)",
             Group::System => "Sistema",
+            Group::Rv64 => "Solo RV64",
         }
     }
 }
@@ -129,7 +152,7 @@ pub enum Operands {
     RdRs1Rs2,
     /// `rd, rs1, imm` con inmediato de 12 bits con signo.
     RdRs1Imm,
-    /// `rd, rs1, shamt` con desplazamiento de 0 a 31.
+    /// `rd, rs1, shamt`: de 0 a XLEN - 1 (las `*w` de RV64, de 0 a 31).
     RdRs1Shamt,
     /// `rd, offset(rs1)`: cargas y `jalr`.
     RdOffsetRs1,
@@ -179,6 +202,8 @@ pub struct Encoding {
 pub struct InstructionSpec {
     pub mnemonic: Mnemonic,
     pub name: &'static str,
+    /// Base más pequeña que la tiene: las de RV32 están también en RV64, no al revés.
+    pub base: Base,
     pub extension: Extension,
     pub group: Group,
     pub format: Format,
@@ -191,6 +216,24 @@ pub struct InstructionSpec {
 }
 
 impl InstructionSpec {
+    pub fn available_in(&self, base: Base) -> bool {
+        self.base <= base
+    }
+
+    /// Bits de `shamt` en los desplazamientos con inmediato; `None` en el resto. En RV64,
+    /// `slli`/`srli`/`srai` desplazan hasta 63 y su `funct7` pierde el bit 25 (queda `funct6`);
+    /// las `*w` siguen con 5 bits porque operan sobre 32.
+    pub fn shamt_bits(&self, base: Base) -> Option<u32> {
+        if self.operands != Operands::RdRs1Shamt {
+            return None;
+        }
+        if base == Base::Rv64 && self.encoding.opcode == OP_IMM {
+            Some(6)
+        } else {
+            Some(5)
+        }
+    }
+
     /// Sintaxis completa, p. ej. `addi rd, rs1, imm`.
     pub fn syntax(&self) -> String {
         let operands = self.operands.syntax();
@@ -226,6 +269,8 @@ const STORE: u8 = 0b010_0011;
 const BRANCH: u8 = 0b110_0011;
 const MISC_MEM: u8 = 0b000_1111;
 const SYSTEM: u8 = 0b111_0011;
+const OP_32: u8 = 0b011_1011;
+const OP_IMM_32: u8 = 0b001_1011;
 
 const fn enc(opcode: u8, funct3: Option<u8>, funct7: Option<u8>, funct12: Option<u16>) -> Encoding {
     Encoding {
@@ -251,6 +296,7 @@ const fn spec(
     InstructionSpec {
         mnemonic,
         name,
+        base: Base::Rv32,
         extension,
         group,
         format,
@@ -386,12 +432,64 @@ const fn branch(
     )
 }
 
+/// La misma instrucción, pero solo de RV64 y en su grupo de la chuleta.
+const fn rv64(spec: InstructionSpec) -> InstructionSpec {
+    InstructionSpec {
+        base: Base::Rv64,
+        group: Group::Rv64,
+        ..spec
+    }
+}
+
+const fn op32(
+    mnemonic: Mnemonic,
+    name: &'static str,
+    f3: u8,
+    f7: u8,
+    summary: &'static str,
+    operation: &'static str,
+) -> InstructionSpec {
+    let extension = if f7 == 1 { Extension::M } else { Extension::I };
+    rv64(spec(
+        mnemonic,
+        name,
+        extension,
+        Group::Rv64,
+        Format::R,
+        Operands::RdRs1Rs2,
+        enc(OP_32, Some(f3), Some(f7), None),
+        summary,
+        operation,
+    ))
+}
+
+const fn shift32(
+    mnemonic: Mnemonic,
+    name: &'static str,
+    f3: u8,
+    f7: u8,
+    summary: &'static str,
+    operation: &'static str,
+) -> InstructionSpec {
+    rv64(spec(
+        mnemonic,
+        name,
+        Extension::I,
+        Group::Rv64,
+        Format::I,
+        Operands::RdRs1Shamt,
+        enc(OP_IMM_32, Some(f3), Some(f7), None),
+        summary,
+        operation,
+    ))
+}
+
 use Group as G;
 use Mnemonic as M;
 
 /// Todas las instrucciones reales admitidas, en el orden de [`Mnemonic`].
 #[rustfmt::skip]
-pub static INSTRUCTIONS: [InstructionSpec; 48] = [
+pub static INSTRUCTIONS: [InstructionSpec; 65] = [
     spec(M::Lui, "lui", Extension::I, G::Upper, Format::U, Operands::RdUpper, enc(0b011_0111, None, None, None),
         "Carga los 20 bits altos de rd con el inmediato y pone a cero los 12 bajos", "rd = imm << 12"),
     spec(M::Auipc, "auipc", Extension::I, G::Upper, Format::U, Operands::RdUpper, enc(0b001_0111, None, None, None),
@@ -447,6 +545,24 @@ pub static INSTRUCTIONS: [InstructionSpec; 48] = [
     r(M::Divu, "divu", G::Divide, 0b101, 0b000_0001, "Cociente sin signo (entre 0 da 0xFFFFFFFF)", "rd = rs1 /u rs2"),
     r(M::Rem, "rem", G::Divide, 0b110, 0b000_0001, "Resto con signo; tiene el signo del dividendo (entre 0 da rs1)", "rd = rs1 %s rs2"),
     r(M::Remu, "remu", G::Divide, 0b111, 0b000_0001, "Resto sin signo (entre 0 da rs1)", "rd = rs1 %u rs2"),
+    rv64(load(M::Lwu, "lwu", 0b110, "Carga una palabra (32 bits) sin signo (rellena con ceros)", "rd = zext(mem32[rs1 + offset])")),
+    rv64(load(M::Ld, "ld", 0b011, "Carga una doble palabra (64 bits)", "rd = mem64[rs1 + offset]")),
+    rv64(store(M::Sd, "sd", 0b011, "Guarda la doble palabra rs2", "mem64[rs1 + offset] = rs2")),
+    rv64(spec(M::Addiw, "addiw", Extension::I, G::Rv64, Format::I, Operands::RdRs1Imm, enc(OP_IMM_32, Some(0b000), None, None),
+        "Suma un inmediato en 32 bits y extiende el signo del resultado", "rd = sext((rs1 + imm)[31:0])")),
+    shift32(M::Slliw, "slliw", 0b001, 0b000_0000, "Desplaza la palabra baja a la izquierda y extiende el signo", "rd = sext((rs1 << shamt)[31:0])"),
+    shift32(M::Srliw, "srliw", 0b101, 0b000_0000, "Desplaza la palabra baja a la derecha con ceros y extiende el signo", "rd = sext(rs1[31:0] >>u shamt)"),
+    shift32(M::Sraiw, "sraiw", 0b101, 0b010_0000, "Desplaza la palabra baja a la derecha conservando el signo", "rd = sext(rs1[31:0] >>s shamt)"),
+    op32(M::Addw, "addw", 0b000, 0b000_0000, "Suma en 32 bits y extiende el signo del resultado", "rd = sext((rs1 + rs2)[31:0])"),
+    op32(M::Subw, "subw", 0b000, 0b010_0000, "Resta en 32 bits y extiende el signo del resultado", "rd = sext((rs1 - rs2)[31:0])"),
+    op32(M::Sllw, "sllw", 0b001, 0b000_0000, "Desplaza la palabra baja a la izquierda rs2[4:0] bits", "rd = sext((rs1 << rs2[4:0])[31:0])"),
+    op32(M::Srlw, "srlw", 0b101, 0b000_0000, "Desplaza la palabra baja a la derecha con ceros rs2[4:0] bits", "rd = sext(rs1[31:0] >>u rs2[4:0])"),
+    op32(M::Sraw, "sraw", 0b101, 0b010_0000, "Desplaza la palabra baja a la derecha conservando el signo", "rd = sext(rs1[31:0] >>s rs2[4:0])"),
+    op32(M::Mulw, "mulw", 0b000, 0b000_0001, "Multiplica las palabras bajas y extiende el signo de los 32 bits bajos", "rd = sext((rs1 * rs2)[31:0])"),
+    op32(M::Divw, "divw", 0b100, 0b000_0001, "Cociente con signo de las palabras bajas (entre 0 da −1)", "rd = sext(rs1[31:0] /s rs2[31:0])"),
+    op32(M::Divuw, "divuw", 0b101, 0b000_0001, "Cociente sin signo de las palabras bajas (entre 0 da −1)", "rd = sext(rs1[31:0] /u rs2[31:0])"),
+    op32(M::Remw, "remw", 0b110, 0b000_0001, "Resto con signo de las palabras bajas (entre 0 da rs1)", "rd = sext(rs1[31:0] %s rs2[31:0])"),
+    op32(M::Remuw, "remuw", 0b111, 0b000_0001, "Resto sin signo de las palabras bajas (entre 0 da rs1)", "rd = sext(rs1[31:0] %u rs2[31:0])"),
 ];
 
 #[cfg(test)]
@@ -497,6 +613,40 @@ mod tests {
                 "{group:?}"
             );
         }
+    }
+
+    #[test]
+    fn rv64_instructions_are_marked_and_grouped() {
+        let rv64: Vec<&str> = INSTRUCTIONS
+            .iter()
+            .filter(|spec| spec.base == Base::Rv64)
+            .map(|spec| spec.name)
+            .collect();
+        assert_eq!(rv64.len(), 17);
+        for spec in &INSTRUCTIONS {
+            assert_eq!(
+                spec.group == Group::Rv64,
+                spec.base == Base::Rv64,
+                "{}",
+                spec.name
+            );
+            assert!(spec.available_in(Base::Rv64), "{}", spec.name);
+            assert_eq!(spec.available_in(Base::Rv32), spec.base == Base::Rv32);
+        }
+        let m: Vec<&str> = INSTRUCTIONS
+            .iter()
+            .filter(|spec| spec.base == Base::Rv64 && spec.extension == Extension::M)
+            .map(|spec| spec.name)
+            .collect();
+        assert_eq!(m, ["mulw", "divw", "divuw", "remw", "remuw"]);
+    }
+
+    #[test]
+    fn shamt_width_depends_on_the_base() {
+        assert_eq!(Mnemonic::Slli.spec().shamt_bits(Base::Rv32), Some(5));
+        assert_eq!(Mnemonic::Srai.spec().shamt_bits(Base::Rv64), Some(6));
+        assert_eq!(Mnemonic::Slliw.spec().shamt_bits(Base::Rv64), Some(5));
+        assert_eq!(Mnemonic::Addi.spec().shamt_bits(Base::Rv64), None);
     }
 
     #[test]

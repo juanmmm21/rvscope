@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 use crate::format::{BitField, Format};
+use crate::isa::Base;
 use crate::table::{InstructionSpec, Mnemonic, Operands};
 
 /// Campo de bits de una instrucción concreta, de `high` a `low` ambos incluidos.
@@ -34,17 +35,30 @@ const fn free(name: &'static str, high: u8, low: u8) -> EncodedField {
 }
 
 impl InstructionSpec {
-    /// Campos de la instrucción, del bit más alto al más bajo y sin huecos.
+    /// Campos de la instrucción en RV32 (en las de RV64, en su base): ver [`Self::fields_in`].
+    pub fn fields(&self) -> Vec<EncodedField> {
+        self.fields_in(self.base)
+    }
+
+    /// Campos de la instrucción en `base`, del bit más alto al más bajo y sin huecos.
     ///
     /// Parte de los campos del formato, pero el formato I no cuenta toda la verdad: en los
-    /// desplazamientos el inmediato se parte en `funct7` y `shamt`, en `ecall`/`ebreak` es un
-    /// `funct12` fijo con `rs1` y `rd` a cero, y en `fence` lleva los conjuntos `pred` y `succ`.
-    pub fn fields(&self) -> Vec<EncodedField> {
+    /// desplazamientos el inmediato se parte en `funct7` y `shamt` (en RV64, `funct6` y un
+    /// `shamt` de 6 bits), en `ecall`/`ebreak` es un `funct12` fijo con `rs1` y `rd` a cero, y en
+    /// `fence` lleva los conjuntos `pred` y `succ`.
+    pub fn fields_in(&self, base: Base) -> Vec<EncodedField> {
         let encoding = &self.encoding;
         let system = encoding.funct12.is_some();
         let mut fields = Vec::with_capacity(7);
         for field in self.format.fields() {
             match (self.format, field.name) {
+                (Format::I, "imm[11:0]") if self.shamt_bits(base) == Some(6) => {
+                    fields.push(EncodedField {
+                        value: encoding.funct7.map(|funct7| u32::from(funct7) >> 1),
+                        ..free("funct6", 31, 26)
+                    });
+                    fields.push(free("shamt", 25, 20));
+                }
                 (Format::I, "imm[11:0]") if self.operands == Operands::RdRs1Shamt => {
                     fields.push(EncodedField {
                         value: encoding.funct7.map(u32::from),
@@ -143,6 +157,23 @@ fn example(mnemonic: Mnemonic) -> &'static str {
         M::Divu => "divu a0, a0, a1",
         M::Rem => "rem t0, a0, a1",
         M::Remu => "remu t0, a0, a1",
+        M::Lwu => "lwu t0, 4(a0)",
+        M::Ld => "ld a0, 8(sp)",
+        M::Sd => "sd ra, 8(sp)",
+        M::Addiw => "addiw a0, a0, 1",
+        M::Slliw => "slliw t0, a0, 2",
+        M::Srliw => "srliw a0, a0, 4",
+        M::Sraiw => "sraiw a0, a0, 1",
+        M::Addw => "addw a0, a0, a1",
+        M::Subw => "subw t0, a1, a0",
+        M::Sllw => "sllw a0, a0, t0",
+        M::Srlw => "srlw a0, a0, t0",
+        M::Sraw => "sraw a0, a0, t0",
+        M::Mulw => "mulw a0, a0, a1",
+        M::Divw => "divw a0, a0, a1",
+        M::Divuw => "divuw a0, a0, a1",
+        M::Remw => "remw t0, a0, a1",
+        M::Remuw => "remuw t0, a0, a1",
     }
 }
 
@@ -153,9 +184,15 @@ mod tests {
 
     #[test]
     fn fields_cover_32_bits_without_gaps() {
-        for spec in &INSTRUCTIONS {
+        let every = [Base::Rv32, Base::Rv64].into_iter().flat_map(|base| {
+            INSTRUCTIONS
+                .iter()
+                .filter(move |spec| spec.available_in(base))
+                .map(move |spec| (spec, base))
+        });
+        for (spec, base) in every {
             let mut expected_high = 31u8;
-            for field in spec.fields() {
+            for field in spec.fields_in(base) {
                 assert_eq!(field.high, expected_high, "{} {}", spec.name, field.name);
                 assert!(field.low <= field.high);
                 if let Some(value) = field.value {
@@ -171,13 +208,19 @@ mod tests {
     // enseña todo lo que hace falta para reconocerla y nada que sobre.
     #[test]
     fn fixed_bits_identify_the_instruction() {
-        for spec in &INSTRUCTIONS {
+        let every = [Base::Rv32, Base::Rv64].into_iter().flat_map(|base| {
+            INSTRUCTIONS
+                .iter()
+                .filter(move |spec| spec.available_in(base))
+                .map(move |spec| (spec, base))
+        });
+        for (spec, base) in every {
             let word = spec
-                .fields()
+                .fields_in(base)
                 .iter()
                 .filter_map(|field| field.value.map(|value| value << field.low))
                 .fold(0u32, |word, bits| word | bits);
-            let decoded = Instruction::decode(word);
+            let decoded = Instruction::decode_for(word, base);
             assert!(
                 matches!(decoded, Ok(ref instruction) if instruction.mnemonic == spec.mnemonic),
                 "{}: {word:#010x} -> {decoded:?}",
@@ -210,6 +253,11 @@ mod tests {
         );
         let srai = Mnemonic::Srai.spec().fields();
         assert_eq!(srai[0].value, Some(0b010_0000));
+        let srai64 = Mnemonic::Srai.spec().fields_in(Base::Rv64);
+        assert_eq!(srai64[0].name, "funct6");
+        assert_eq!(srai64[0].value, Some(0b01_0000));
+        assert_eq!((srai64[1].high, srai64[1].low), (25, 20));
+        assert_eq!(names(Mnemonic::Sraiw)[..2], ["funct7", "shamt"]);
         let ebreak = Mnemonic::Ebreak.spec().fields();
         assert_eq!(ebreak[0].value, Some(1));
         assert_eq!(ebreak[1].value, Some(0));

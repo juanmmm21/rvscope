@@ -7,7 +7,7 @@ use std::io;
 use std::process::ExitCode;
 
 use rv_asm::{Layout, Program, assemble_with_isa};
-use rv_isa::{Group, INSTRUCTIONS, Isa, PSEUDO_INSTRUCTIONS, RegisterStyle};
+use rv_isa::{Base, Group, INSTRUCTIONS, Isa, PSEUDO_INSTRUCTIONS, RegisterStyle};
 
 use run::{RunOptions, describe, run_program, word_hex};
 use rv_core::Model;
@@ -187,8 +187,16 @@ fn run_file(args: &[&str]) -> ExitCode {
 
 fn print_isa() {
     for group in Group::ALL {
+        // Las de RV64 no salen hasta que `--isa` admita una base de 64 bits.
+        let specs: Vec<_> = INSTRUCTIONS
+            .iter()
+            .filter(|spec| spec.group == group && spec.available_in(Base::Rv32))
+            .collect();
+        if specs.is_empty() {
+            continue;
+        }
         println!("{}", group.title());
-        for spec in INSTRUCTIONS.iter().filter(|spec| spec.group == group) {
+        for spec in specs {
             println!("  {:<24} {}", spec.syntax(), spec.summary);
         }
     }
