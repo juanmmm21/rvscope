@@ -58,10 +58,10 @@ test('al imprimir solo sale la chuleta, con todo su contenido', async ({ page })
     await expect(page.locator(selector)).toBeHidden();
   }
   await expect(paper.locator('.paper-formats tbody tr')).toHaveCount(6);
-  // 48 instrucciones (cada una una vez), 36 pseudo y 23 directivas, como en el panel.
+  // 48 instrucciones (cada una una vez), 36 pseudo y 26 directivas, como en el panel.
   await expect(paper.locator('.paper-block dt small')).toHaveCount(48);
   await expect(paper.locator('#paper-cs-pseudo ~ dl > div')).toHaveCount(36);
-  await expect(paper.locator('#paper-cs-directives ~ dl > div')).toHaveCount(23);
+  await expect(paper.locator('#paper-cs-directives ~ dl > div')).toHaveCount(26);
   await expect(paper.locator('#paper-cs-registers ~ dl')).toContainText('x18–x27 s2–s11');
   await expect(paper.locator('#paper-cs-registers ~ dl')).toContainText('x2 sp');
   // Formato I de libro: el de `addi`, con el inmediato entero.

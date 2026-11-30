@@ -85,7 +85,7 @@ test('la chuleta trae todas las instrucciones, pseudoinstrucciones, ecalls y reg
     expect(names, name).toContain(name);
   }
   await expect(page.locator('.cs-section[data-kind="pseudo"] .cs-entry')).toHaveCount(36);
-  await expect(page.locator('.cs-section[data-kind="directives"] .cs-entry')).toHaveCount(23);
+  await expect(page.locator('.cs-section[data-kind="directives"] .cs-entry')).toHaveCount(26);
   await expect(page.locator('.cs-registers tbody tr')).toHaveCount(32);
 
   const addi = page.locator('.cs-entry', {
