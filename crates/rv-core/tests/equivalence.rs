@@ -3,14 +3,16 @@
 //! parada (dónde y por qué), lo mismo impreso y el mismo estado final. Los riscv-tests solo
 //! terminan con la `ecall` de salida; aquí se cubren las otras formas de acabar: cada
 //! excepción, fallos en la sombra de un salto o detrás de la salida (que no deben ocurrir),
-//! fallos en cualquiera de las dos vías de la doble emisión y programas que leen entrada.
+//! fallos en cualquiera de las dos vías de la doble emisión y programas que leen entrada. Con
+//! la extensión C, lo mismo con instrucciones de 2 y 4 bytes mezcladas (ADR 0007).
 
 #![allow(clippy::unwrap_used)]
 
-use rv_asm::{Program, assemble};
+use rv_asm::{Layout, Program, assemble_with_isa};
 use rv_core::{
     ArchState, DualIssue, FiveStage, Halt, Hazards, Processor, Retired, SingleCycle, Stats, Trap,
 };
+use rv_isa::Isa;
 
 type Factory = fn(&Program) -> Box<dyn Processor>;
 
@@ -76,11 +78,16 @@ fn execute(program: &Program, factory: Factory, input: Input) -> (Outcome, Stats
 
 /// Ejecuta en todos los modelos, exige que coincidan con el de un ciclo y devuelve su parada.
 fn equivalent(source: &str, input: Input) -> Halt {
-    let program = assemble(source).unwrap_or_else(|errors| panic!("{source}\n{errors:?}"));
+    equivalent_with(source, Isa::RV32IM, input)
+}
+
+fn equivalent_with(source: &str, isa: Isa, input: Input) -> Halt {
+    let program = assemble_with_isa(source, Layout::default(), isa)
+        .unwrap_or_else(|errors| panic!("{source}\n{errors:?}"));
     let (reference, reference_stats) = execute(&program, MODELS[0].1, input);
     for (name, factory) in &MODELS[1..] {
         let (outcome, stats) = execute(&program, *factory, input);
-        let context = format!("{name} no acaba igual que el de un ciclo:\n{source}");
+        let context = format!("{name} no acaba igual que el de un ciclo ({isa}):\n{source}");
         assert_eq!(outcome.retired, reference.retired, "{context}");
         assert_eq!(outcome.halt, reference.halt, "{context}");
         assert_eq!(outcome.output, reference.output, "{context}");
@@ -255,4 +262,92 @@ fn loops_calls_and_the_stack_end_the_same() {
          keep: addi t0, t0, 4\naddi t1, t1, -1\nbnez t1, inner\nj outer\n\
          done: lw a0, v\nli a7, 1\necall\nli a7, 10\necall\n";
     assert_eq!(equivalent(sort, &[]).trap, Trap::Exited { code: 0 });
+}
+
+fn trap_c(source: &str) -> Trap {
+    equivalent_with(source, Isa::RV32IMC, &[]).trap
+}
+
+/// Como `shifted`, pero con comprimidas: con `n` impar, lo que sigue empieza en `pc % 4 == 2`.
+fn shifted_c(n: usize, body: &str) -> String {
+    let padding = "c.addi s1, 1\n".repeat(n);
+    format!("{padding}{body}")
+}
+
+#[test]
+fn mixed_lengths_end_the_same_in_every_alignment() {
+    // Dependencias entre comprimidas y de 32 bits (adelantadas y con carga-uso), saltos
+    // comprimidos tomados y no tomados, y pares de longitudes distintas en la doble emisión.
+    let body = ".data\nv: .word 4, 9, -2, 7\n.text\n\
+         la a1, v\nc.li a0, 0\nc.li a2, 4\n\
+         loop: c.lw a3, 0(a1)\nadd a0, a0, a3\nc.addi a1, 4\naddi a2, a2, -1\n\
+         c.bnez a2, loop\n\
+         c.beqz a0, never\nc.mv s0, a0\nslli s0, s0, 2\naddi a1, a1, -4\nc.sw s0, 0(a1)\n\
+         c.j end\nnever: c.li a0, 0\n\
+         end: lw a4, 0(a1)\nc.srli a4, 2\nsub a5, a4, a0\nli a7, 10\necall\n";
+    for n in 0..4 {
+        assert_eq!(trap_c(&shifted_c(n, body)), Trap::Exited { code: 0 });
+    }
+}
+
+#[test]
+fn compressed_calls_and_the_stack_end_the_same() {
+    // Fibonacci recursivo con `c.jal`, `c.jr ra`, `c.swsp` y `c.lwsp`: los enlaces son `pc + 2`.
+    let fibonacci = "c.li a0, 10\nc.jal fib\nli a7, 1\necall\nli a7, 10\necall\n\
+         fib: c.li t0, 2\nblt a0, t0, small\n\
+         c.addi16sp sp, -16\nc.swsp ra, 8(sp)\nc.swsp a0, 4(sp)\n\
+         c.addi a0, -1\nc.jal fib\nc.swsp a0, 0(sp)\n\
+         c.lwsp a0, 4(sp)\nc.addi a0, -2\ncall fib\n\
+         c.lwsp t1, 0(sp)\nc.add a0, t1\n\
+         c.lwsp ra, 8(sp)\nc.addi16sp sp, 16\n\
+         small: c.jr ra\n";
+    assert_eq!(
+        equivalent_with(fibonacci, Isa::RV32IMC, &[]).trap,
+        Trap::Exited { code: 0 }
+    );
+    // Los ejemplos se ejecutan igual con C activada (no tienen comprimidas, así que también
+    // prueba que activarla no cambia nada en los segmentados).
+    let factorial = include_str!("../../../examples/factorial.s");
+    assert_eq!(
+        equivalent_with(factorial, Isa::RV32IMC, &[]).trap,
+        Trap::Exited { code: 0 }
+    );
+    assert_eq!(
+        equivalent_with(ECHO_SUM, Isa::RV32IMC, &["40\n", "2\n"]).trap,
+        Trap::Exited { code: 0 }
+    );
+}
+
+#[test]
+fn compressed_faults_stop_every_model_at_the_same_place() {
+    for n in 0..4 {
+        // Media palabra a cero: comprimida ilegal.
+        let illegal = shifted_c(n, "c.li a0, 1\n.half 0\nli a7, 10\necall\n");
+        assert!(matches!(trap_c(&illegal), Trap::Decode(_)), "{illegal}");
+        // Una de 32 bits a la que le falta la segunda mitad al final del código.
+        let split = shifted_c(n, "c.li a0, 1\n.half 0x0513\n");
+        assert!(matches!(trap_c(&split), Trap::Memory(_)), "{split}");
+        // Escribir en el código con un almacenamiento comprimido.
+        let store = shifted_c(
+            n,
+            "la a1, here\nhere: c.li a0, 3\nc.sw a0, 0(a1)\nli a7, 10\necall\n",
+        );
+        assert!(matches!(trap_c(&store), Trap::Memory(_)), "{store}");
+        let ebreak = shifted_c(n, "c.li a0, 5\nc.ebreak\nli a7, 10\necall\n");
+        assert_eq!(trap_c(&ebreak), Trap::Breakpoint);
+        // Lo buscado tras un salto comprimido tomado se descarta sin fallar, también una
+        // media palabra ilegal y una de 32 bits partida.
+        let shadow = shifted_c(
+            n,
+            "c.li a0, 1\nc.bnez a0, ok\n.half 0\nc.lw a1, 0(a0)\n\
+             ok: c.j end\n.half 0\n.half 0\nend: li a7, 10\necall\n",
+        );
+        assert_eq!(trap_c(&shadow), Trap::Exited { code: 0 }, "{shadow}");
+        // La vieja falla y la joven, comprimida e independiente, no debe escribir `a2`.
+        let older = shifted_c(
+            n,
+            "c.li a2, 1\nlw a1, 1(zero)\nc.li a2, 5\nli a7, 10\necall\n",
+        );
+        assert!(matches!(trap_c(&older), Trap::Memory(_)), "{older}");
+    }
 }
