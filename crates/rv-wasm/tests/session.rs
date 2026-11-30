@@ -468,6 +468,12 @@ fn the_isa_is_chosen_like_the_model() {
         session.set_isa("rv64gc"),
         Err(SessionError::UnknownIsa(_))
     ));
+    // El núcleo ya ejecuta RV64, pero la web todavía no recibe valores de 64 bits enteros.
+    assert_eq!(
+        session.set_isa("rv64im"),
+        Err(SessionError::IsaNotInWeb("RV64IM"))
+    );
+    assert_eq!(session.isa(), rv_isa::Isa::RV32IM);
     // Sin C, una comprimida es un error en su línea y columna.
     let report = session.assemble(MIXED).unwrap();
     assert!(!report.ok);

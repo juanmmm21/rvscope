@@ -43,6 +43,8 @@ pub enum SessionError {
     UnknownModel(String),
     #[error(transparent)]
     UnknownIsa(#[from] rv_isa::UnknownIsa),
+    #[error("{0} todavía no se puede elegir en la web")]
+    IsaNotInWeb(&'static str),
     #[error("no se pueden leer {0} bytes de una vez (como mucho {MAX_MEMORY_READ})")]
     ReadTooLarge(u32),
     #[error(transparent)]
@@ -661,6 +663,7 @@ impl Session {
     pub fn isas() -> Vec<IsaInfo> {
         Isa::ALL
             .into_iter()
+            .filter(|isa| in_web(*isa))
             .map(|isa| IsaInfo {
                 id: isa.id(),
                 label: isa.name(),
@@ -704,6 +707,9 @@ impl Session {
     /// hasta volver a ensamblar no hay nada cargado.
     pub fn set_isa(&mut self, id: &str) -> Result<(), SessionError> {
         let isa: Isa = id.parse()?;
+        if !in_web(isa) {
+            return Err(SessionError::IsaNotInWeb(isa.name()));
+        }
         self.isa = isa;
         if self
             .loaded
@@ -1060,6 +1066,13 @@ fn written_text(word: u32, pc: u64, isa: Isa) -> Option<String> {
             .ok()
             .map(|instruction| instruction.disassemble(pc, RegisterStyle::Abi))
     }
+}
+
+/// Las ISA que la web deja elegir. El núcleo ya ejecuta RV64, pero la interfaz todavía pinta
+/// registros y direcciones con `number` de JavaScript, que no guarda 64 bits enteros (ADR 0007,
+/// punto 9): RV64 entra cuando la web los reciba sin perder precisión.
+fn in_web(isa: Isa) -> bool {
+    isa.base == Base::Rv32
 }
 
 /// Dirección del listado (de 32 bits, el mapa es el mismo en las dos bases) que corresponde a

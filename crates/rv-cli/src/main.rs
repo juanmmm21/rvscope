@@ -81,7 +81,8 @@ fn load(path: &str, isa: Isa) -> Option<(Program, String)> {
 }
 
 fn parse_isa(name: Option<&&str>) -> Result<Isa, String> {
-    let name = name.ok_or("--isa necesita el nombre de una ISA (rv32im o rv32imc)")?;
+    let name =
+        name.ok_or("--isa necesita el nombre de una ISA (rv32im, rv32imc, rv64im o rv64imc)")?;
     name.parse().map_err(|error| format!("--isa: {error}"))
 }
 

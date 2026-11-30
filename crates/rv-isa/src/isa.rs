@@ -72,10 +72,9 @@ impl Isa {
         compressed: true,
     };
 
-    /// Las que se pueden elegir (en la web, la CLI y los enlaces), la de por defecto primero.
-    /// Las de 64 bits ya existen en la tabla, pero no entran aquí hasta que los cinco modelos
-    /// sepan ejecutarlas: elegir una ISA que el procesador no admite no puede ser posible.
-    pub const ALL: [Isa; 2] = [Isa::RV32IM, Isa::RV32IMC];
+    /// Las que ensambla y ejecuta el núcleo, la de por defecto primero. La web puede ofrecer
+    /// menos: elige ella cuáles enseña.
+    pub const ALL: [Isa; 4] = [Isa::RV32IM, Isa::RV32IMC, Isa::RV64IM, Isa::RV64IMC];
 
     pub fn name(self) -> &'static str {
         match (self.base, self.compressed) {
@@ -154,14 +153,11 @@ mod tests {
     }
 
     #[test]
-    fn rv64_is_not_selectable_yet() {
-        assert_eq!(
-            "rv64im".parse::<Isa>(),
-            Err(UnknownIsa("rv64im".to_owned()))
-        );
+    fn every_isa_can_be_chosen_by_name() {
+        assert_eq!("RV64IMC".parse::<Isa>(), Ok(Isa::RV64IMC));
         assert_eq!(
             UnknownIsa("x".to_owned()).to_string(),
-            "ISA desconocida «x»; las admitidas son rv32im y rv32imc"
+            "ISA desconocida «x»; las admitidas son rv32im, rv32imc, rv64im y rv64imc"
         );
     }
 }
