@@ -517,6 +517,8 @@ pub fn expand(statement: &Statement, pc: u32, context: &Context<'_>) -> LineResu
     }
     let hint = if name == "fence.i" || name.starts_with("csr") {
         " (esa extensión no está admitida)"
+    } else if name.starts_with("c.") {
+        " (de la extensión C solo están las comprimidas de enteros de RV32C)"
     } else {
         ""
     };

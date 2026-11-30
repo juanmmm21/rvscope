@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use rv_isa::Instruction;
+use rv_isa::{CompressedInstruction, Instruction, Isa};
 use serde::Serialize;
 
 /// Direcciones base de los segmentos.
@@ -38,17 +38,30 @@ impl Segment {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ListingEntry {
     pub address: u32,
+    /// Palabra codificada; en una comprimida, la media palabra en los 16 bits bajos.
     pub word: u32,
+    /// Instrucción que se ejecuta: en una comprimida, la de 32 bits a la que equivale.
     pub instruction: Instruction,
+    /// Forma comprimida que se escribió, si lo es.
+    pub compressed: Option<CompressedInstruction>,
     /// Línea de la fuente, desde 1.
     pub line: usize,
     /// Pseudoinstrucción de la que sale, si no se escribió como instrucción real.
     pub pseudo: Option<&'static str>,
 }
 
+impl ListingEntry {
+    /// Bytes que ocupa: 2 una comprimida, 4 el resto.
+    pub fn size(&self) -> u32 {
+        if self.compressed.is_some() { 2 } else { 4 }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Program {
     pub layout: Layout,
+    /// ISA con la que se ensambló.
+    pub isa: Isa,
     pub text: Segment,
     pub data: Segment,
     pub entry: u32,

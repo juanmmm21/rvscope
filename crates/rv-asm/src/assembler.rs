@@ -3,8 +3,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use rv_isa::Reg;
+use rv_isa::{CompressedSpec, Isa, Reg, find_compressed};
 
+use crate::compress::{C_NOP, expand_compressed};
 use crate::error::{AsmError, LineError, LineResult, Span};
 use crate::eval::{Context, Pass, SymbolDef, SymbolValue, is_local_key, local_key};
 use crate::expand::expand;
@@ -59,6 +60,7 @@ impl DataKind {
 #[derive(Clone, Debug)]
 enum ItemKind {
     Instruction,
+    Compressed(&'static CompressedSpec),
     Data(DataKind),
 }
 
@@ -74,6 +76,7 @@ struct Item {
 
 struct Assembler {
     layout: Layout,
+    isa: Isa,
     symbols: HashMap<String, SymbolDef>,
     items: Vec<Item>,
     errors: Vec<AsmError>,
@@ -86,6 +89,8 @@ struct Assembler {
     pending: Vec<(String, Span, usize)>,
     /// Cuántas veces se ha definido ya cada etiqueta local numérica.
     local_counts: HashMap<u32, usize>,
+    /// Huecos de alineamiento en `.text` (desde, hasta), en desplazamientos del segmento.
+    text_gaps: Vec<(u64, u64)>,
 }
 
 fn align_up(value: u64, alignment: u64) -> u64 {
@@ -107,9 +112,10 @@ fn symbol_name(operand: &Operand) -> LineResult<&str> {
 }
 
 impl Assembler {
-    fn new(layout: Layout) -> Assembler {
+    fn new(layout: Layout, isa: Isa) -> Assembler {
         Assembler {
             layout,
+            isa,
             symbols: HashMap::new(),
             items: Vec::new(),
             errors: Vec::new(),
@@ -118,6 +124,7 @@ impl Assembler {
             data_size: 0,
             pending: Vec::new(),
             local_counts: HashMap::new(),
+            text_gaps: Vec::new(),
         }
     }
 
@@ -174,7 +181,11 @@ impl Assembler {
 
     /// Reserva `size` bytes alineados en la sección actual y devuelve su dirección.
     fn reserve(&mut self, alignment: u64, size: u64, line: usize, span: Span) -> Option<u32> {
-        let aligned = align_up(*self.size_mut(), alignment);
+        let start = *self.size_mut();
+        let aligned = align_up(start, alignment);
+        if self.section == Section::Text && aligned > start {
+            self.text_gaps.push((start, aligned));
+        }
         *self.size_mut() = aligned;
         self.bind_pending();
         let address = self.current_address();
@@ -227,7 +238,7 @@ impl Assembler {
                 Err(error) => {
                     if !statement.is_directive() {
                         // Igual que con cualquier instrucción errónea: ocupa su sitio.
-                        self.reserve(4, 4, line, statement.span());
+                        self.reserve_failed(line, &statement);
                     }
                     Err(error)
                 }
@@ -270,18 +281,50 @@ impl Assembler {
                 "las instrucciones van en la sección .text",
             ));
         }
+        let alignment = u64::from(self.isa.instruction_alignment());
+        if let Some(spec) = find_compressed(&statement.name) {
+            if !self.isa.compressed {
+                self.reserve_failed(line, &statement);
+                return Err(LineError::new(
+                    statement.name_span,
+                    format!(
+                        "«{}» es una instrucción comprimida de la extensión C, que no está \
+                         activada (la ISA es {})",
+                        spec.name, self.isa
+                    ),
+                ));
+            }
+            // Ya en la primera pasada, para que los errores de forma salgan aunque haya otros.
+            let address = align_up(*self.size_mut(), alignment);
+            let here = self.base(self.section).wrapping_add(address as u32);
+            if let Err(error) =
+                expand_compressed(spec, &statement, here, &self.context(Pass::Layout))
+            {
+                self.reserve_failed(line, &statement);
+                return Err(error);
+            }
+            if let Some(address) = self.reserve(alignment, 2, line, statement.span()) {
+                self.items.push(Item {
+                    line,
+                    section: Section::Text,
+                    address,
+                    size: 2,
+                    statement,
+                    kind: ItemKind::Compressed(spec),
+                });
+            }
+            return Ok(());
+        }
         let address = self.current_address();
         let expansion = match expand(&statement, address, &self.context(Pass::Layout)) {
             Ok(expansion) => expansion,
             Err(error) => {
-                // Se reserva una instrucción para que las direcciones de lo que sigue no se
-                // desplacen y la segunda pasada pueda seguir señalando errores con sentido.
-                self.reserve(4, 4, line, statement.span());
+                self.reserve_failed(line, &statement);
                 return Err(error);
             }
         };
         let size = 4 * expansion.emitted.len() as u64;
-        if let Some(address) = self.reserve(4, size, line, statement.span()) {
+        if let Some(address) = self.reserve(alignment, size, line, statement.span()) {
             self.items.push(Item {
                 line,
                 section: Section::Text,
@@ -292,6 +335,18 @@ impl Assembler {
             });
         }
         Ok(())
+    }
+
+    /// Una instrucción con errores ocupa igualmente su sitio, para que las direcciones de lo
+    /// que sigue no se desplacen y la segunda pasada pueda seguir señalando errores con sentido.
+    fn reserve_failed(&mut self, line: usize, statement: &Statement) {
+        let size = if find_compressed(&statement.name).is_some() {
+            2
+        } else {
+            4
+        };
+        let alignment = u64::from(self.isa.instruction_alignment());
+        self.reserve(alignment, size, line, statement.span());
     }
 
     fn layout_directive(&mut self, line: usize, statement: Statement) -> LineResult<()> {
@@ -322,8 +377,9 @@ impl Assembler {
                 }
             }
             ".option" => {
-                // Lo emiten los compiladores (`.option nopic`); en rvscope no cambia nada
-                // porque no hay instrucciones comprimidas ni código reubicable.
+                // Lo emiten los compiladores (`.option nopic`, `.option rvc`); en rvscope no
+                // cambia nada: no hay código reubicable y el ensamblador nunca comprime por su
+                // cuenta, así que `rvc`/`norvc` no tienen qué activar (ADR 0007).
                 let [option] = operands.as_slice() else {
                     return Err(arity_error(".option nombre"));
                 };
@@ -478,9 +534,23 @@ impl Assembler {
                         word,
                         instruction: emitted.instruction,
                         line: item.line,
+                        compressed: None,
                         pseudo: expansion.pseudo,
                     });
                 }
+            }
+            ItemKind::Compressed(spec) => {
+                let emitted = expand_compressed(spec, &item.statement, item.address, &context)?;
+                let half = emitted.encode()?;
+                bytes.extend_from_slice(&half.to_le_bytes());
+                listing.push(ListingEntry {
+                    address: item.address,
+                    word: u32::from(half),
+                    instruction: emitted.instruction.expand(),
+                    compressed: Some(emitted.instruction),
+                    line: item.line,
+                    pseudo: None,
+                });
             }
             ItemKind::Data(kind) => {
                 for operand in &item.statement.operands {
@@ -551,14 +621,44 @@ fn nop_fill(base: u32, size: u64) -> Vec<u8> {
         .collect()
 }
 
-/// Ensambla con las direcciones por defecto.
+/// Con C, los huecos de `.align` del código llevan `c.nop` donde no cabe un `nop` alineado:
+/// una instrucción puede empezar en cualquier dirección par, así que el patrón fijo de
+/// `nop_fill` dejaría medias palabras a cero (ilegales) delante de la siguiente.
+fn fill_gaps_compressed(text: &mut Segment, gaps: &[(u64, u64)]) {
+    const NOP: [u8; 4] = 0x0000_0013u32.to_le_bytes();
+    let base = u64::from(text.base);
+    for &(start, end) in gaps {
+        // Un hueco tras un `.byte` empieza en impar: ese byte suelto no se ejecuta nunca.
+        let mut offset = align_up(start, 2);
+        while offset + 2 <= end {
+            let room = end - offset;
+            let (bytes, size): (&[u8], u64) = if (base + offset) % 4 == 0 && room >= 4 {
+                (&NOP, 4)
+            } else {
+                (&C_NOP.to_le_bytes(), 2)
+            };
+            let from = usize::try_from(offset).unwrap_or(usize::MAX);
+            if let Some(slot) = text.bytes.get_mut(from..from.saturating_add(bytes.len())) {
+                slot.copy_from_slice(bytes);
+            }
+            offset += size;
+        }
+    }
+}
+
+/// Ensambla con las direcciones por defecto y RV32IM.
 pub fn assemble(source: &str) -> Result<Program, Vec<AsmError>> {
     assemble_with(source, Layout::default())
 }
 
-/// Ensambla `source`. Si hay errores se devuelven todos, ordenados por línea.
+/// Ensambla `source` para RV32IM. Si hay errores se devuelven todos, ordenados por línea.
 pub fn assemble_with(source: &str, layout: Layout) -> Result<Program, Vec<AsmError>> {
-    let mut assembler = Assembler::new(layout);
+    assemble_with_isa(source, layout, Isa::default())
+}
+
+/// Ensambla `source` para `isa`. Si hay errores se devuelven todos, ordenados por línea.
+pub fn assemble_with_isa(source: &str, layout: Layout, isa: Isa) -> Result<Program, Vec<AsmError>> {
+    let mut assembler = Assembler::new(layout, isa);
     for (index, text) in source.lines().enumerate() {
         let line = index + 1;
         assembler.layout_line(line, text);
@@ -587,6 +687,9 @@ pub fn assemble_with(source: &str, layout: Layout) -> Result<Program, Vec<AsmErr
             bytes: vec![0; usize::try_from(assembler.data_size).unwrap_or(0)],
         },
     };
+    if isa.compressed {
+        fill_gaps_compressed(&mut segments.text, &assembler.text_gaps);
+    }
     let mut listing = Vec::new();
     for item in &assembler.items {
         if let Err(error) = assembler.emit_item(item, &mut segments, &mut listing) {
@@ -611,6 +714,7 @@ pub fn assemble_with(source: &str, layout: Layout) -> Result<Program, Vec<AsmErr
         .collect();
     Ok(Program {
         layout,
+        isa,
         text: segments.text,
         data: segments.data,
         entry: layout.text_base,
