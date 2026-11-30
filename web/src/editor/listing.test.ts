@@ -1,12 +1,23 @@
 import { describe, expect, it } from 'vitest';
+import type { ListingLine } from '../core';
 import { listingRows } from './listing';
+
+function line(
+  address: number,
+  word: number,
+  source: number,
+  text: string,
+  pseudo: string | null = null,
+): ListingLine {
+  return { address, word, size: 4, line: source, text, expansion: null, pseudo };
+}
 
 describe('listing beside the source', () => {
   it('groups the instructions of a pseudo-instruction in its line', () => {
     const rows = listingRows([
-      { address: 0, word: 0x000185b7, line: 3, text: 'lui a1, 0x18', pseudo: 'li' },
-      { address: 4, word: 0x6a058593, line: 3, text: 'addi a1, a1, 1696', pseudo: 'li' },
-      { address: 8, word: 0x00000073, line: 5, text: 'ecall', pseudo: null },
+      line(0, 0x000185b7, 3, 'lui a1, 0x18', 'li'),
+      line(4, 0x6a058593, 3, 'addi a1, a1, 1696', 'li'),
+      line(8, 0x00000073, 5, 'ecall'),
     ]);
     expect([...rows.keys()]).toEqual([3, 5]);
     expect(rows.get(3)).toEqual({
@@ -16,5 +27,19 @@ describe('listing beside the source', () => {
       detail: '0x00000000  000185b7  lui a1, 0x18\n0x00000004  6a058593  addi a1, a1, 1696 (de li)',
     });
     expect(rows.get(5)?.code).toBe('00000073');
+  });
+
+  it('shows a compressed instruction as a half word with its expansion in the detail', () => {
+    const rows = listingRows([
+      { ...line(0, 0x4515, 2, 'c.li a0, 5'), size: 2, expansion: 'addi a0, zero, 5' },
+      line(2, 0x00150593, 3, 'addi a1, a0, 1'),
+    ]);
+    expect(rows.get(2)).toEqual({
+      address: '0x00000000',
+      code: '4515',
+      text: 'c.li a0, 5',
+      detail: '0x00000000      4515  c.li a0, 5  = addi a0, zero, 5',
+    });
+    expect(rows.get(3)?.code).toBe('00150593');
   });
 });

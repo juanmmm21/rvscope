@@ -27,6 +27,8 @@ function slot(access: DataAccess | null, state: Slot['state'] = 'active'): Slot 
     pc: 0,
     word: 0x13,
     text: 'nop',
+    length: 4,
+    expansion: null,
     line: 1,
     state,
     control: null,
@@ -45,6 +47,7 @@ function slot(access: DataAccess | null, state: Slot['state'] = 'active'): Slot 
 function snapshot(stages: StageSnapshot[]): Snapshot {
   return {
     model: 'single',
+    isa: 'rv32im',
     status: 'ready',
     pc: 0,
     registers: [],

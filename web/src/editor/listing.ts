@@ -1,7 +1,9 @@
 import type { ListingLine } from '../core';
+import { hexCode } from '../inspect/format';
 
 // Lo que se ve a la derecha de cada línea del editor: dirección, código máquina e instrucción
-// real. Una pseudoinstrucción puede dar varias, que comparten fila.
+// real. Una pseudoinstrucción puede dar varias, que comparten fila. Una comprimida enseña su
+// media palabra (4 cifras) y, en el detalle, la instrucción de 32 bits a la que equivale.
 
 export interface ListingRow {
   readonly address: string;
@@ -34,10 +36,14 @@ export function listingRows(listing: readonly ListingLine[]): Map<number, Listin
     const pseudo = first.pseudo === null ? '' : ` (de ${first.pseudo})`;
     rows.set(line, {
       address: `0x${hex32(first.address)}`,
-      code: entries.map((entry) => hex32(entry.word)).join(' '),
+      code: entries.map((entry) => hexCode(entry.word, entry.size)).join(' '),
       text: entries.map((entry) => entry.text).join('; '),
       detail: entries
-        .map((entry) => `0x${hex32(entry.address)}  ${hex32(entry.word)}  ${entry.text}`)
+        .map((entry) => {
+          const code = hexCode(entry.word, entry.size).padStart(8, ' ');
+          const expansion = entry.expansion === null ? '' : `  = ${entry.expansion}`;
+          return `0x${hex32(entry.address)}  ${code}  ${entry.text}${expansion}`;
+        })
         .join('\n')
         .concat(pseudo),
     });

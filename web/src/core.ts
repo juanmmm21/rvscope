@@ -3,6 +3,7 @@ import init, {
   cacheOptions,
   cheatSheet,
   deviceMap,
+  isas,
   models,
   registers,
   version,
@@ -21,9 +22,15 @@ export interface AsmError {
 
 export interface ListingLine {
   readonly address: number;
+  // En una comprimida, la media palabra.
   readonly word: number;
+  // Bytes: 2 una comprimida y 4 el resto.
+  readonly size: 2 | 4;
   readonly line: number;
+  // Tal como se escribió: en una comprimida, la forma comprimida.
   readonly text: string;
+  // Instrucción de 32 bits a la que equivale una comprimida (ADR 0007).
+  readonly expansion: string | null;
   readonly pseudo: string | null;
 }
 
@@ -37,6 +44,14 @@ export interface AssembleReport {
   readonly errors: readonly AsmError[];
   readonly listing: readonly ListingLine[];
   readonly labels: readonly Label[];
+}
+
+// Una ISA que se puede elegir (`IsaInfo`, ADR 0007).
+export interface IsaInfo {
+  readonly id: string;
+  readonly label: string;
+  readonly title: string;
+  readonly compressed: boolean;
 }
 
 export interface ModelInfo {
@@ -246,7 +261,9 @@ export interface AluWires {
 // Valores de los cables de la ruta de datos (`rv_core::Wires`); lo que depende de la ejecución
 // es `null` hasta que la instrucción pasa por la ALU.
 export interface Wires {
-  readonly pc_plus_4: number;
+  // Lo que suma el sumador de la búsqueda (2 tras una comprimida) y `pc + length`.
+  readonly length: 2 | 4;
+  readonly fallthrough: number;
   readonly immediate: number | null;
   readonly alu: AluWires | null;
   readonly target: number | null;
@@ -256,7 +273,11 @@ export interface Wires {
 export interface Slot {
   readonly pc: number;
   readonly word: number | null;
+  // 2 si `word` es una media palabra (comprimida).
+  readonly length: 2 | 4;
   readonly text: string | null;
+  // La instrucción de 32 bits que se ejecuta en lugar de una comprimida.
+  readonly expansion: string | null;
   readonly line: number | null;
   readonly state: SlotState;
   readonly control: Control | null;
@@ -283,6 +304,8 @@ export interface StageSnapshot {
 
 export interface Snapshot {
   readonly model: string;
+  // Con la que se ensambló el programa cargado.
+  readonly isa: string;
   readonly status: Status;
   readonly pc: number;
   readonly registers: readonly number[];
@@ -459,6 +482,15 @@ export class Machine {
     return this.#simulator.model();
   }
 
+  // Si el programa cargado es de otra ISA, se descarta hasta volver a ensamblar.
+  setIsa(id: string): void {
+    this.#simulator.setIsa(id);
+  }
+
+  get isa(): string {
+    return this.#simulator.isa();
+  }
+
   reset(): void {
     this.#simulator.reset();
   }
@@ -526,6 +558,7 @@ export class Machine {
 export interface Core {
   readonly version: string;
   readonly models: readonly ModelInfo[];
+  readonly isas: readonly IsaInfo[];
   readonly registers: readonly RegisterInfo[];
   readonly vocabulary: Vocabulary;
   readonly cheatSheet: CheatSheet;
@@ -541,6 +574,7 @@ export function loadCore(): Promise<Core> {
   ready ??= init().then(() => ({
     version: version(),
     models: models() as ModelInfo[],
+    isas: isas() as IsaInfo[],
     registers: registers() as RegisterInfo[],
     vocabulary: vocabulary() as Vocabulary,
     cheatSheet: cheatSheet() as CheatSheet,

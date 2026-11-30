@@ -3,7 +3,7 @@ import type { ListingLine, Slot, Snapshot, StageSnapshot } from '../core';
 import { breakpointAddresses, executionLocation, sourceMap } from './location';
 
 function entry(address: number, line: number): ListingLine {
-  return { address, word: 0x13, line, text: 'nop', pseudo: null };
+  return { address, word: 0x13, size: 4, line, text: 'nop', expansion: null, pseudo: null };
 }
 
 // `li` de 32 bits en la línea 3: dos instrucciones.
@@ -15,6 +15,8 @@ function slot(pc: number, line: number | null): Slot {
     pc,
     word: 0x13,
     text: 'nop',
+    length: 4,
+    expansion: null,
     line,
     state: 'active',
     control: null,
@@ -33,6 +35,7 @@ function slot(pc: number, line: number | null): Slot {
 function snapshot(pc: number, stages: StageSnapshot[], halt: Snapshot['halt'] = null): Snapshot {
   return {
     model: 'single',
+    isa: 'rv32im',
     status: halt === null ? 'ready' : 'halted',
     pc,
     registers: [],

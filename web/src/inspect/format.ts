@@ -30,6 +30,11 @@ export function hexWord(value: number): string {
   return `0x${(value >>> 0).toString(16).padStart(8, '0')}`;
 }
 
+// Código de una instrucción: 4 cifras una comprimida (2 bytes) y 8 el resto.
+export function hexCode(word: number, length: 2 | 4): string {
+  return (word >>> 0).toString(16).padStart(length * 2, '0');
+}
+
 export function hexByte(value: number): string {
   return (value & 0xff).toString(16).padStart(2, '0');
 }

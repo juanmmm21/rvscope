@@ -167,6 +167,11 @@ main {
   flex: none;
 }
 
+/* Una comprimida tiene 4 cifras: el hueco de 8 mantiene alineada la instrucción. */
+.listing-code {
+  min-width: 8ch;
+}
+
 .listing-text {
   overflow: hidden;
   text-overflow: ellipsis;
