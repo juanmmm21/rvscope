@@ -1,4 +1,4 @@
-//! Extensión C: instrucciones comprimidas de 16 bits (RV32C sin coma flotante).
+//! Extensión C: instrucciones comprimidas de 16 bits (RV32C y RV64C sin coma flotante).
 //!
 //! Cada comprimida es una forma corta de una instrucción de 32 bits. La tabla
 //! [`COMPRESSED_INSTRUCTIONS`] dice, para cada una, qué bits la identifican, dónde van sus
@@ -8,6 +8,7 @@
 use serde::Serialize;
 
 use crate::instruction::{DecodeError, EncodeError, Instruction};
+use crate::isa::Base;
 use crate::register::{Reg, RegisterStyle};
 use crate::table::{Mnemonic, Operands};
 
@@ -43,6 +44,42 @@ pub enum CMnemonic {
     CJalr,
     CAdd,
     CSwsp,
+    // Solo RV64. Van al final para no mover los índices de las de RV32.
+    CLd,
+    CSd,
+    CAddiw,
+    CSubw,
+    CAddw,
+    CLdsp,
+    CSdsp,
+}
+
+/// Bases en las que existe una comprimida: `c.jal` solo en RV32 (en RV64 su hueco es
+/// `c.addiw`) y las de doble palabra y las `*w` solo en RV64.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CBases {
+    Both,
+    Rv32Only,
+    Rv64Only,
+}
+
+impl CBases {
+    pub fn contains(self, base: Base) -> bool {
+        match self {
+            CBases::Both => true,
+            CBases::Rv32Only => base == Base::Rv32,
+            CBases::Rv64Only => base == Base::Rv64,
+        }
+    }
+}
+
+/// Bits fijos e inmediato de una comprimida en una base. Solo los desplazamientos cambian de
+/// forma con la base: en RV64 el bit 12 deja de ser un cero obligatorio y pasa a ser `shamt[5]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct CForm {
+    pub fixed: &'static [FixedBits],
+    pub immediate: Option<CImmediate>,
 }
 
 /// Formatos de 16 bits de la especificación.
@@ -285,9 +322,34 @@ pub struct CompressedSpec {
     pub expansion: Expansion,
     /// Qué hace, en una frase.
     pub summary: &'static str,
+    pub bases: CBases,
+    /// Forma en RV64 cuando no es la de `fixed` e `immediate`.
+    pub rv64: Option<CForm>,
 }
 
 impl CompressedSpec {
+    pub fn available_in(&self, base: Base) -> bool {
+        self.bases.contains(base)
+    }
+
+    /// La base en la que se enseña en la chuleta: RV32 salvo las que solo existen en RV64.
+    pub fn home_base(&self) -> Base {
+        match self.bases {
+            CBases::Rv64Only => Base::Rv64,
+            CBases::Both | CBases::Rv32Only => Base::Rv32,
+        }
+    }
+
+    pub fn form(&self, base: Base) -> CForm {
+        match (base, self.rv64) {
+            (Base::Rv64, Some(form)) => form,
+            _ => CForm {
+                fixed: self.fixed,
+                immediate: self.immediate,
+            },
+        }
+    }
+
     /// Sintaxis completa, p. ej. `c.addi rd, imm`. Los registros de tres bits llevan prima.
     pub fn syntax(&self) -> String {
         let reg = |slot: Option<CRegSlot>, name: &str| self.slot_name(slot, name);
@@ -385,8 +447,12 @@ impl CompressedSpec {
         }
     }
 
-    fn matches(&self, half: u16) -> bool {
-        let fixed = self
+    fn matches(&self, half: u16, base: Base) -> bool {
+        if !self.available_in(base) {
+            return false;
+        }
+        let form = self.form(base);
+        let fixed = form
             .fixed
             .iter()
             .all(|bits| bits16(half, bits.high, bits.low) == bits.value);
@@ -394,7 +460,7 @@ impl CompressedSpec {
             .into_iter()
             .flatten()
             .all(|slot| slot.rule.allows(slot.field.read(half)));
-        let immediate = self
+        let immediate = form
             .immediate
             .is_none_or(|immediate| !immediate.nonzero || immediate.extract(half) != 0);
         fixed && registers && immediate
@@ -444,13 +510,21 @@ impl CompressedInstruction {
         self.mnemonic.spec()
     }
 
+    /// Decodifica una media palabra de RV32C.
     pub fn decode(half: u16) -> Result<CompressedInstruction, DecodeError> {
+        CompressedInstruction::decode_for(half, Base::Rv32)
+    }
+
+    /// Decodifica una media palabra de la extensión C sobre `base`: el mismo patrón es `c.jal`
+    /// en RV32 y `c.addiw` en RV64, y lo reservado en una base puede ser legal en la otra.
+    pub fn decode_for(half: u16, base: Base) -> Result<CompressedInstruction, DecodeError> {
         let spec = COMPRESSED_INSTRUCTIONS
             .iter()
-            .find(|spec| spec.matches(half))
+            .find(|spec| spec.matches(half, base))
             .ok_or(DecodeError::IllegalCompressed(half))?;
         let read = |slot: Option<CRegSlot>| slot.map_or(Reg::ZERO, |slot| slot.field.read(half));
         let imm = spec
+            .form(base)
             .immediate
             .map_or(0, |immediate| immediate.extract(half));
         Ok(CompressedInstruction::new(
@@ -462,9 +536,24 @@ impl CompressedInstruction {
         ))
     }
 
+    /// Codifica para RV32C.
     pub fn encode(&self) -> Result<u16, EncodeError> {
+        self.encode_for(Base::Rv32)
+    }
+
+    /// Codifica para `base`: las que no existen en ella son un error que lo dice, y en RV64 los
+    /// desplazamientos llegan hasta 63.
+    pub fn encode_for(&self, base: Base) -> Result<u16, EncodeError> {
         let spec = self.spec();
-        let mut half = spec
+        if !spec.available_in(base) {
+            let mnemonic = spec.name;
+            return Err(match base {
+                Base::Rv32 => EncodeError::NeedsRv64 { mnemonic },
+                Base::Rv64 => EncodeError::OnlyRv32 { mnemonic },
+            });
+        }
+        let form = spec.form(base);
+        let mut half = form
             .fixed
             .iter()
             .fold(0u16, |half, bits| half | (bits.value << bits.low));
@@ -496,7 +585,7 @@ impl CompressedInstruction {
             }
             half |= bits;
         }
-        if let Some(immediate) = spec.immediate {
+        if let Some(immediate) = form.immediate {
             let value = i64::from(self.imm);
             let (min, max) = immediate.range();
             if immediate.nonzero && value == 0 {
@@ -657,6 +746,14 @@ const WORD_IMM: [ImmPiece; 3] = [piece(12, 10, 3), piece(6, 6, 2), piece(5, 5, 6
 const SIX_BIT_IMM: [ImmPiece; 2] = [piece(12, 12, 5), piece(6, 2, 0)];
 /// `shamt[4:0]` en 6..2 (en RV32, `shamt[5]`, el bit 12, tiene que ser cero).
 const SHAMT_IMM: [ImmPiece; 1] = [piece(6, 2, 0)];
+/// `shamt[5]` en 12 y `shamt[4:0]` en 6..2 (RV64).
+const SHAMT64_IMM: [ImmPiece; 2] = [piece(12, 12, 5), piece(6, 2, 0)];
+/// `uimm[5:3]` en 12..10 y `uimm[7:6]` en 6..5.
+const DOUBLE_IMM: [ImmPiece; 2] = [piece(12, 10, 3), piece(6, 5, 6)];
+/// `uimm[5]` en 12 y `uimm[4:3|8:6]` en 6..2.
+const LDSP_IMM: [ImmPiece; 3] = [piece(12, 12, 5), piece(6, 5, 3), piece(4, 2, 6)];
+/// `uimm[5:3|8:6]` en 12..7.
+const SDSP_IMM: [ImmPiece; 2] = [piece(12, 10, 3), piece(9, 7, 6)];
 /// `nzimm[17]` en 12 y `nzimm[16:12]` en 6..2.
 const LUI_IMM: [ImmPiece; 2] = [piece(12, 12, 17), piece(6, 2, 12)];
 /// `nzimm[9]` en 12 y `nzimm[4|6|8:7|5]` en 6..2.
@@ -764,6 +861,34 @@ const Q2_JALR: [FixedBits; 4] = [
 ];
 const Q2_ADD: [FixedBits; 3] = [fixed(1, 0, 0b10), fixed(15, 13, 0b100), fixed(12, 12, 1)];
 const Q2_SWSP: [FixedBits; 2] = q(0b10, 0b110);
+const Q0_LD: [FixedBits; 2] = q(0b00, 0b011);
+const Q0_SD: [FixedBits; 2] = q(0b00, 0b111);
+const Q1_ADDIW: [FixedBits; 2] = q(0b01, 0b001);
+const fn q1_arith_word(funct2: u16) -> [FixedBits; 5] {
+    [
+        fixed(1, 0, 0b01),
+        fixed(15, 13, 0b100),
+        fixed(12, 12, 1),
+        fixed(11, 10, 0b11),
+        fixed(6, 5, funct2),
+    ]
+}
+const Q1_SUBW: [FixedBits; 5] = q1_arith_word(0b00);
+const Q1_ADDW: [FixedBits; 5] = q1_arith_word(0b01);
+const Q2_LDSP: [FixedBits; 2] = q(0b10, 0b011);
+const Q2_SDSP: [FixedBits; 2] = q(0b10, 0b111);
+
+// Desplazamientos en RV64: los mismos bits fijos menos el 12, que pasa al inmediato.
+const Q1_SRLI_64: [FixedBits; 3] = [fixed(1, 0, 0b01), fixed(15, 13, 0b100), fixed(11, 10, 0b00)];
+const Q1_SRAI_64: [FixedBits; 3] = [fixed(1, 0, 0b01), fixed(15, 13, 0b100), fixed(11, 10, 0b01)];
+const Q2_SLLI_64: [FixedBits; 2] = q(0b10, 0b000);
+
+const fn shift64(fixed: &'static [FixedBits]) -> Option<CForm> {
+    Some(CForm {
+        fixed,
+        immediate: unsigned_nonzero(&SHAMT64_IMM),
+    })
+}
 
 #[allow(clippy::too_many_arguments)]
 const fn spec(
@@ -778,6 +903,8 @@ const fn spec(
     summary: &'static str,
 ) -> CompressedSpec {
     let [rd, rs1, rs2] = registers;
+    let bases = CBases::Both;
+    let rv64 = None;
     CompressedSpec {
         mnemonic,
         name,
@@ -790,12 +917,22 @@ const fn spec(
         immediate,
         expansion,
         summary,
+        bases,
+        rv64,
     }
+}
+
+const fn only(bases: CBases, spec: CompressedSpec) -> CompressedSpec {
+    CompressedSpec { bases, ..spec }
+}
+
+const fn with_rv64(rv64: Option<CForm>, spec: CompressedSpec) -> CompressedSpec {
+    CompressedSpec { rv64, ..spec }
 }
 
 const NO_REGS: [Option<CRegSlot>; 3] = [None, None, None];
 
-pub const COMPRESSED_INSTRUCTIONS: [CompressedSpec; 27] = [
+pub const COMPRESSED_INSTRUCTIONS: [CompressedSpec; 34] = [
     spec(
         CMnemonic::CAddi4spn,
         "c.addi4spn",
@@ -851,16 +988,19 @@ pub const COMPRESSED_INSTRUCTIONS: [CompressedSpec; 27] = [
         expand(Mnemonic::Addi, Rd, Rs1, NONE),
         "Suma a rd un inmediato de 6 bits con signo distinto de cero.",
     ),
-    spec(
-        CMnemonic::CJal,
-        "c.jal",
-        CFormat::Cj,
-        COperands::Target,
-        &Q1_JAL,
-        NO_REGS,
-        signed(&JUMP_IMM),
-        expand(Mnemonic::Jal, RA, NONE, NONE),
-        "Llama a una función a ±2 KiB guardando la vuelta en ra (solo RV32).",
+    only(
+        CBases::Rv32Only,
+        spec(
+            CMnemonic::CJal,
+            "c.jal",
+            CFormat::Cj,
+            COperands::Target,
+            &Q1_JAL,
+            NO_REGS,
+            signed(&JUMP_IMM),
+            expand(Mnemonic::Jal, RA, NONE, NONE),
+            "Llama a una función a ±2 KiB guardando la vuelta en ra (solo RV32).",
+        ),
     ),
     spec(
         CMnemonic::CLi,
@@ -895,27 +1035,33 @@ pub const COMPRESSED_INSTRUCTIONS: [CompressedSpec; 27] = [
         expand(Mnemonic::Lui, Rd, NONE, NONE),
         "Carga en los bits altos de rd un inmediato de 6 bits con signo.",
     ),
-    spec(
-        CMnemonic::CSrli,
-        "c.srli",
-        CFormat::Cb,
-        COperands::RdImm,
-        &Q1_SRLI,
-        [slot(Bits9To7, Any), slot(Bits9To7, Any), None],
-        unsigned_nonzero(&SHAMT_IMM),
-        expand(Mnemonic::Srli, Rd, Rs1, NONE),
-        "Desplaza rd a la derecha rellenando con ceros.",
+    with_rv64(
+        shift64(&Q1_SRLI_64),
+        spec(
+            CMnemonic::CSrli,
+            "c.srli",
+            CFormat::Cb,
+            COperands::RdImm,
+            &Q1_SRLI,
+            [slot(Bits9To7, Any), slot(Bits9To7, Any), None],
+            unsigned_nonzero(&SHAMT_IMM),
+            expand(Mnemonic::Srli, Rd, Rs1, NONE),
+            "Desplaza rd a la derecha rellenando con ceros.",
+        ),
     ),
-    spec(
-        CMnemonic::CSrai,
-        "c.srai",
-        CFormat::Cb,
-        COperands::RdImm,
-        &Q1_SRAI,
-        [slot(Bits9To7, Any), slot(Bits9To7, Any), None],
-        unsigned_nonzero(&SHAMT_IMM),
-        expand(Mnemonic::Srai, Rd, Rs1, NONE),
-        "Desplaza rd a la derecha conservando el signo.",
+    with_rv64(
+        shift64(&Q1_SRAI_64),
+        spec(
+            CMnemonic::CSrai,
+            "c.srai",
+            CFormat::Cb,
+            COperands::RdImm,
+            &Q1_SRAI,
+            [slot(Bits9To7, Any), slot(Bits9To7, Any), None],
+            unsigned_nonzero(&SHAMT_IMM),
+            expand(Mnemonic::Srai, Rd, Rs1, NONE),
+            "Desplaza rd a la derecha conservando el signo.",
+        ),
     ),
     spec(
         CMnemonic::CAndi,
@@ -1021,16 +1167,19 @@ pub const COMPRESSED_INSTRUCTIONS: [CompressedSpec; 27] = [
         expand(Mnemonic::Bne, NONE, Rs1, NONE),
         "Salta a ±256 bytes si rs1 no vale cero.",
     ),
-    spec(
-        CMnemonic::CSlli,
-        "c.slli",
-        CFormat::Ci,
-        COperands::RdImm,
-        &Q2_SLLI,
-        [slot(Bits11To7, NotZero), slot(Bits11To7, NotZero), None],
-        unsigned_nonzero(&SHAMT_IMM),
-        expand(Mnemonic::Slli, Rd, Rs1, NONE),
-        "Desplaza rd a la izquierda.",
+    with_rv64(
+        shift64(&Q2_SLLI_64),
+        spec(
+            CMnemonic::CSlli,
+            "c.slli",
+            CFormat::Ci,
+            COperands::RdImm,
+            &Q2_SLLI,
+            [slot(Bits11To7, NotZero), slot(Bits11To7, NotZero), None],
+            unsigned_nonzero(&SHAMT_IMM),
+            expand(Mnemonic::Slli, Rd, Rs1, NONE),
+            "Desplaza rd a la izquierda.",
+        ),
     ),
     spec(
         CMnemonic::CLwsp,
@@ -1113,6 +1262,113 @@ pub const COMPRESSED_INSTRUCTIONS: [CompressedSpec; 27] = [
         expand(Mnemonic::Sw, NONE, SP, Rs2),
         "Guarda una palabra en la pila.",
     ),
+    only(
+        CBases::Rv64Only,
+        spec(
+            CMnemonic::CLd,
+            "c.ld",
+            CFormat::Cl,
+            COperands::RdOffsetRs1,
+            &Q0_LD,
+            [slot(Bits4To2, Any), slot(Bits9To7, Any), None],
+            unsigned(&DOUBLE_IMM),
+            expand(Mnemonic::Ld, Rd, Rs1, NONE),
+            "Carga una doble palabra con un desplazamiento sin signo múltiplo de 8.",
+        ),
+    ),
+    only(
+        CBases::Rv64Only,
+        spec(
+            CMnemonic::CSd,
+            "c.sd",
+            CFormat::Cs,
+            COperands::Rs2OffsetRs1,
+            &Q0_SD,
+            [None, slot(Bits9To7, Any), slot(Bits4To2, Any)],
+            unsigned(&DOUBLE_IMM),
+            expand(Mnemonic::Sd, NONE, Rs1, Rs2),
+            "Guarda una doble palabra con un desplazamiento sin signo múltiplo de 8.",
+        ),
+    ),
+    only(
+        CBases::Rv64Only,
+        spec(
+            CMnemonic::CAddiw,
+            "c.addiw",
+            CFormat::Ci,
+            COperands::RdImm,
+            &Q1_ADDIW,
+            [slot(Bits11To7, NotZero), slot(Bits11To7, NotZero), None],
+            signed(&SIX_BIT_IMM),
+            expand(Mnemonic::Addiw, Rd, Rs1, NONE),
+            "Suma a rd un inmediato de 6 bits con signo en 32 bits y extiende el signo; con 0 \
+             es sext.w.",
+        ),
+    ),
+    only(
+        CBases::Rv64Only,
+        spec(
+            CMnemonic::CSubw,
+            "c.subw",
+            CFormat::Ca,
+            COperands::RdRs2,
+            &Q1_SUBW,
+            [
+                slot(Bits9To7, Any),
+                slot(Bits9To7, Any),
+                slot(Bits4To2, Any),
+            ],
+            None,
+            expand(Mnemonic::Subw, Rd, Rs1, Rs2),
+            "Resta rs2 a rd en 32 bits y extiende el signo.",
+        ),
+    ),
+    only(
+        CBases::Rv64Only,
+        spec(
+            CMnemonic::CAddw,
+            "c.addw",
+            CFormat::Ca,
+            COperands::RdRs2,
+            &Q1_ADDW,
+            [
+                slot(Bits9To7, Any),
+                slot(Bits9To7, Any),
+                slot(Bits4To2, Any),
+            ],
+            None,
+            expand(Mnemonic::Addw, Rd, Rs1, Rs2),
+            "Suma rs2 a rd en 32 bits y extiende el signo.",
+        ),
+    ),
+    only(
+        CBases::Rv64Only,
+        spec(
+            CMnemonic::CLdsp,
+            "c.ldsp",
+            CFormat::Ci,
+            COperands::RdOffsetSp,
+            &Q2_LDSP,
+            [slot(Bits11To7, NotZero), None, None],
+            unsigned(&LDSP_IMM),
+            expand(Mnemonic::Ld, Rd, SP, NONE),
+            "Carga una doble palabra de la pila.",
+        ),
+    ),
+    only(
+        CBases::Rv64Only,
+        spec(
+            CMnemonic::CSdsp,
+            "c.sdsp",
+            CFormat::Css,
+            COperands::Rs2OffsetSp,
+            &Q2_SDSP,
+            [None, None, slot(Bits6To2, Any)],
+            unsigned(&SDSP_IMM),
+            expand(Mnemonic::Sd, NONE, SP, Rs2),
+            "Guarda una doble palabra en la pila.",
+        ),
+    ),
 ];
 
 #[cfg(test)]
@@ -1159,9 +1415,8 @@ mod tests {
     }
 
     /// Cada media palabra de 16 bits o es ilegal o es exactamente una comprimida, y codificarla
-    /// de vuelta da los mismos bits.
-    #[test]
-    fn every_halfword_decodes_to_one_instruction_and_back() {
+    /// de vuelta da los mismos bits. Devuelve cuántas son legales en `base`.
+    fn sweep_halfwords(base: Base) -> u32 {
         let mut legal = 0;
         for half in 0..=u16::MAX {
             if !is_compressed(half) {
@@ -1169,28 +1424,50 @@ mod tests {
             }
             let matching = COMPRESSED_INSTRUCTIONS
                 .iter()
-                .filter(|spec| spec.matches(half))
+                .filter(|spec| spec.matches(half, base))
                 .count();
-            assert!(matching <= 1, "0x{half:04x} encaja en {matching}");
-            match CompressedInstruction::decode(half) {
+            assert!(matching <= 1, "{base:?} 0x{half:04x} encaja en {matching}");
+            match CompressedInstruction::decode_for(half, base) {
                 Ok(instruction) => {
                     legal += 1;
-                    assert_eq!(instruction.encode(), Ok(half), "0x{half:04x}");
+                    assert_eq!(instruction.encode_for(base), Ok(half), "0x{half:04x}");
                     let expanded = instruction.expand();
                     assert!(
-                        expanded.encode().is_ok(),
-                        "0x{half:04x}: {expanded:?} no se codifica"
+                        expanded.encode_for(base).is_ok(),
+                        "{base:?} 0x{half:04x}: {expanded:?} no se codifica"
                     );
                 }
                 Err(error) => assert_eq!(error, DecodeError::IllegalCompressed(half)),
             }
         }
+        legal
+    }
+
+    #[test]
+    fn every_rv32_halfword_decodes_to_one_instruction_and_back() {
         // Cuenta hecha a mano con la especificación, quitando HINT y reservadas. Cuadrante 0:
         // addi4spn 2040 + lw 2048 + sw 2048. Cuadrante 1: nop 1 + addi 31·63 + jal 2048 +
         // li 31·64 + addi16sp 63 + lui 30·63 + srli/srai 2·8·31 + andi 8·64 + sub/xor/or/and
         // 4·64 + j/beqz/bnez 3·2048. Cuadrante 2: slli 31·31 + lwsp 31·64 + jr 31 + mv 31·31 +
         // ebreak 1 + jalr 31 + add 31·31 + swsp 2048.
-        assert_eq!(legal, 6136 + 15_347 + 6978);
+        assert_eq!(sweep_halfwords(Base::Rv32), 6136 + 15_347 + 6978);
+    }
+
+    #[test]
+    fn every_rv64_halfword_decodes_to_one_instruction_and_back() {
+        // Igual que en RV32, cambiando lo que cambia en RV64C. Cuadrante 0: addi4spn 2040 +
+        // lw, ld, sw y sd 4·2048. Cuadrante 1: c.jal sale y entra addiw 31·64 (con 0 es sext.w,
+        // legal); srli/srai 2·8·63 (shamt de 1 a 63); subw/addw 2·64; lo demás igual: nop 1 +
+        // addi 1953 + li 1984 + addi16sp 63 + lui 1890 + andi 512 + sub/xor/or/and 256 +
+        // j/beqz/bnez 6144. Cuadrante 2: slli 31·63; ldsp 31·64 y sdsp 2048 se suman a lwsp
+        // 1984, jr 31, mv 961, ebreak 1, jalr 31, add 961 y swsp 2048.
+        let quadrant0 = 2040 + 4 * 2048;
+        let quadrant1 = 1 + 1953 + 31 * 64 + 1984 + 63 + 1890 + 2 * 8 * 63 + 512 + 256 + 128 + 6144;
+        let quadrant2 = 31 * 63 + 1984 + 31 * 64 + 31 + 961 + 1 + 31 + 961 + 2048 + 2048;
+        assert_eq!(
+            sweep_halfwords(Base::Rv64),
+            quadrant0 + quadrant1 + quadrant2
+        );
     }
 
     /// Palabras de referencia comprobadas a mano contra la especificación.
@@ -1353,5 +1630,121 @@ mod tests {
             Some(CMnemonic::CAddi4spn)
         );
         assert!(find_compressed("addi").is_none());
+    }
+
+    /// Palabras de RV64C comprobadas a mano contra la especificación.
+    #[test]
+    fn decodes_known_rv64_halfwords() {
+        let cases: [(u16, &str, &str); 10] = [
+            (0x6588, "c.ld a0, 8(a1)", "ld a0, 8(a1)"),
+            (0xe888, "c.sd a0, 16(s1)", "sd a0, 16(s1)"),
+            (0x2505, "c.addiw a0, 1", "addiw a0, a0, 1"),
+            (0x2501, "c.addiw a0, 0", "addiw a0, a0, 0"),
+            (0x9d0d, "c.subw a0, a1", "subw a0, a0, a1"),
+            (0x9d2d, "c.addw a0, a1", "addw a0, a0, a1"),
+            (0x60e2, "c.ldsp ra, 24(sp)", "ld ra, 24(sp)"),
+            (0xec06, "c.sdsp ra, 24(sp)", "sd ra, 24(sp)"),
+            (0x1502, "c.slli a0, 32", "slli a0, a0, 32"),
+            (0x907d, "c.srli s0, 63", "srli s0, s0, 63"),
+        ];
+        for (half, text, expanded) in cases {
+            let decoded = CompressedInstruction::decode_for(half, Base::Rv64);
+            assert_eq!(
+                decoded.map(|i| i.disassemble(0, RegisterStyle::Abi)),
+                Ok(text.to_owned()),
+                "0x{half:04x}"
+            );
+            assert_eq!(
+                decoded.map(|i| i.expand().disassemble(0, RegisterStyle::Abi)),
+                Ok(expanded.to_owned()),
+                "0x{half:04x}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_same_halfword_means_different_things_per_base() {
+        // Q1 funct3 001: c.jal en RV32, c.addiw en RV64.
+        let rv32 = CompressedInstruction::decode_for(0x2505, Base::Rv32).map(|i| i.mnemonic);
+        let rv64 = CompressedInstruction::decode_for(0x2505, Base::Rv64).map(|i| i.mnemonic);
+        assert_eq!((rv32, rv64), (Ok(CMnemonic::CJal), Ok(CMnemonic::CAddiw)));
+        // c.ld, c.sd, c.ldsp, c.sdsp, c.subw y c.addw no existen en RV32; con shamt[5] = 1 los
+        // desplazamientos tampoco.
+        for half in [
+            0x6588u16, 0xe888, 0x60e2, 0xec06, 0x9d0d, 0x9d2d, 0x1502, 0x907d,
+        ] {
+            assert_eq!(
+                CompressedInstruction::decode(half),
+                Err(DecodeError::IllegalCompressed(half)),
+                "0x{half:04x}"
+            );
+        }
+        // Reservadas en RV64: c.addiw y c.ldsp con x0, y las CA con bit 12 y funct2 10 u 11.
+        for half in [0x2005u16, 0x6002, 0x9d4d, 0x9d6d] {
+            assert_eq!(
+                CompressedInstruction::decode_for(half, Base::Rv64),
+                Err(DecodeError::IllegalCompressed(half)),
+                "0x{half:04x}"
+            );
+        }
+    }
+
+    #[test]
+    fn encode_says_which_base_is_missing() {
+        let make =
+            |m, rd, rs1, rs2, imm| CompressedInstruction::new(m, reg(rd), reg(rs1), reg(rs2), imm);
+        assert_eq!(
+            make(CMnemonic::CLd, 10, 11, 0, 8).encode(),
+            Err(EncodeError::NeedsRv64 { mnemonic: "c.ld" })
+        );
+        assert_eq!(
+            make(CMnemonic::CJal, 0, 0, 0, 16).encode_for(Base::Rv64),
+            Err(EncodeError::OnlyRv32 { mnemonic: "c.jal" })
+        );
+        let shift = make(CMnemonic::CSlli, 10, 10, 0, 32);
+        assert!(matches!(
+            shift.encode(),
+            Err(EncodeError::ImmediateOutOfRange { max: 31, .. })
+        ));
+        assert_eq!(shift.encode_for(Base::Rv64), Ok(0x1502));
+        assert!(matches!(
+            make(CMnemonic::CSrai, 8, 8, 0, 64).encode_for(Base::Rv64),
+            Err(EncodeError::ImmediateOutOfRange { max: 63, .. })
+        ));
+        assert!(matches!(
+            make(CMnemonic::CLd, 10, 11, 0, 4).encode_for(Base::Rv64),
+            Err(EncodeError::NotMultiple { multiple: 8, .. })
+        ));
+        assert!(matches!(
+            make(CMnemonic::CLdsp, 0, 0, 0, 8).encode_for(Base::Rv64),
+            Err(EncodeError::RegisterNotAllowed {
+                register: "zero",
+                ..
+            })
+        ));
+        assert!(matches!(
+            make(CMnemonic::CSdsp, 0, 0, 1, 512).encode_for(Base::Rv64),
+            Err(EncodeError::ImmediateOutOfRange { max: 504, .. })
+        ));
+    }
+
+    #[test]
+    fn availability_per_base() {
+        let names = |base: Base| -> Vec<&str> {
+            COMPRESSED_INSTRUCTIONS
+                .iter()
+                .filter(|spec| !spec.available_in(base))
+                .map(|spec| spec.name)
+                .collect()
+        };
+        assert_eq!(
+            names(Base::Rv32),
+            [
+                "c.ld", "c.sd", "c.addiw", "c.subw", "c.addw", "c.ldsp", "c.sdsp"
+            ]
+        );
+        assert_eq!(names(Base::Rv64), ["c.jal"]);
+        assert_eq!(CMnemonic::CLd.spec().home_base(), Base::Rv64);
+        assert_eq!(CMnemonic::CJal.spec().home_base(), Base::Rv32);
     }
 }

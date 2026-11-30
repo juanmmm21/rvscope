@@ -67,6 +67,8 @@ pub enum EncodeError {
     TiedRegisters { mnemonic: &'static str },
     #[error("{mnemonic}: es una instrucción de RV64 y la base es RV32")]
     NeedsRv64 { mnemonic: &'static str },
+    #[error("{mnemonic}: solo existe en RV32 y la base es RV64")]
+    OnlyRv32 { mnemonic: &'static str },
 }
 
 /// Valor de los bits `high..=low` de `word`, ya desplazado a la posición 0.

@@ -14,9 +14,9 @@ mod register;
 mod table;
 
 pub use compressed::{
-    CFormat, CImmediate, CMnemonic, COMPRESSED_INSTRUCTIONS, COperands, CRegField, CRegSlot,
-    CompressedInstruction, CompressedSpec, Expansion, FixedBits, ImmPiece, RegRule, Source,
-    find_compressed, is_compressed,
+    CBases, CForm, CFormat, CImmediate, CMnemonic, COMPRESSED_INSTRUCTIONS, COperands, CRegField,
+    CRegSlot, CompressedInstruction, CompressedSpec, Expansion, FixedBits, ImmPiece, RegRule,
+    Source, find_compressed, is_compressed,
 };
 pub use compressed_layout::CompressedField;
 pub use format::{BitField, Format};
