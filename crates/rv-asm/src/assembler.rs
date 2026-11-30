@@ -26,6 +26,9 @@ enum DataKind {
     Byte,
     Half,
     Word,
+    /// 64 bits. Existe también en RV32, como en gas: hay código de clase y riscv-tests que
+    /// guardan datos de 64 bits.
+    Dword,
     /// Cadena, con terminador nulo o sin él.
     Str {
         terminated: bool,
@@ -39,9 +42,10 @@ impl DataKind {
             ".byte" => DataKind::Byte,
             ".half" | ".short" => DataKind::Half,
             ".word" | ".long" => DataKind::Word,
+            ".dword" | ".quad" => DataKind::Dword,
             ".string" | ".asciz" => DataKind::Str { terminated: true },
             ".ascii" => DataKind::Str { terminated: false },
-            ".space" | ".zero" => DataKind::Space,
+            ".space" | ".zero" | ".skip" => DataKind::Space,
             _ => return None,
         })
     }
@@ -52,6 +56,7 @@ impl DataKind {
         match self {
             DataKind::Half => 2,
             DataKind::Word => 4,
+            DataKind::Dword => 8,
             DataKind::Byte | DataKind::Str { .. } | DataKind::Space => 1,
         }
     }
@@ -482,6 +487,7 @@ impl Assembler {
             DataKind::Byte => Ok(count),
             DataKind::Half => Ok(2 * count),
             DataKind::Word => Ok(4 * count),
+            DataKind::Dword => Ok(8 * count),
             DataKind::Str { terminated } => {
                 operands
                     .iter()
@@ -497,7 +503,10 @@ impl Assembler {
             }
             DataKind::Space => {
                 let [amount] = operands.as_slice() else {
-                    return Err(LineError::new(statement.span(), "se usa así: .space bytes"));
+                    return Err(LineError::new(
+                        statement.span(),
+                        format!("se usa así: {} bytes", statement.name),
+                    ));
                 };
                 let value = self.context(Pass::Layout).constant(expr_operand(amount)?)?;
                 u64::try_from(value)
@@ -563,6 +572,12 @@ impl Assembler {
                         }
                         (DataKind::Space, _) => {
                             bytes.resize(bytes.len() + usize::try_from(item.size).unwrap_or(0), 0)
+                        }
+                        (DataKind::Dword, _) => {
+                            // Cualquier valor de 64 bits vale: el evaluador ya los lee en
+                            // complemento a dos, así que 0xfedcba9876543210 llega negativo.
+                            let value = context.value(expr_operand(operand)?)?;
+                            bytes.extend_from_slice(&value.to_le_bytes());
                         }
                         (DataKind::Byte | DataKind::Half | DataKind::Word, _) => {
                             let value = context.value(expr_operand(operand)?)?;

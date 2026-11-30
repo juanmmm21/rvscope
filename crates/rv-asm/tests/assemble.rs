@@ -111,6 +111,37 @@ fn data_section_with_alignment_strings_and_la() {
     );
 }
 
+#[test]
+fn dwords_and_skip() {
+    let program = ok("
+        .data
+        tag:   .byte 9
+        pair:  .dword 0xfedcba9876543210, -2
+        quad:  .quad 1 << 40
+        gap:   .skip 3
+        after: .byte 1
+    ");
+    let data = &program.data;
+    // `.dword` se alinea a 8 solo, como `.word` a 4.
+    assert_eq!(program.labels.get("pair"), Some(&0x1000_0008));
+    assert_eq!(
+        &data.bytes[8..24],
+        &[
+            0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff,
+            0xff, 0xff
+        ]
+    );
+    assert_eq!(&data.bytes[24..32], &(1u64 << 40).to_le_bytes());
+    assert_eq!(program.labels.get("after"), Some(&0x1000_0023));
+    assert_eq!(&data.bytes[32..36], &[0, 0, 0, 1]);
+    let errs = errors(".skip 1, 2");
+    assert!(
+        errs.iter()
+            .any(|error| error.message.contains("se usa así: .skip bytes")),
+        "{errs:#?}"
+    );
+}
+
 /// Simula `lui` + `addi` para comprobar que `li` carga el valor pedido.
 fn li_result(source: &str) -> (u32, usize) {
     let program = ok(source);

@@ -28,7 +28,7 @@ const fn directive(
 }
 
 #[rustfmt::skip]
-pub static DIRECTIVES: [DirectiveSpec; 23] = [
+pub static DIRECTIVES: [DirectiveSpec; 26] = [
     directive(".text", ".text", "Lo que sigue es código", ".text"),
     directive(".data", ".data", "Lo que sigue son datos", ".data"),
     directive(".rodata", ".rodata", "Datos de solo lectura (van con los datos)", ".rodata"),
@@ -46,11 +46,14 @@ pub static DIRECTIVES: [DirectiveSpec; 23] = [
     directive(".short", ".short v, ...", "Igual que .half", ".short 1, -1"),
     directive(".word", ".word v, ...", "Palabras de 32 bits", ".word 1, 0x10, label"),
     directive(".long", ".long v, ...", "Igual que .word", ".long 7"),
+    directive(".dword", ".dword v, ...", "Dobles palabras de 64 bits", ".dword 1, -1"),
+    directive(".quad", ".quad v, ...", "Igual que .dword", ".quad 7"),
     directive(".string", ".string \"texto\"", "Cadena terminada en cero", ".string \"hola\""),
     directive(".asciz", ".asciz \"texto\"", "Igual que .string", ".asciz \"hola\""),
     directive(".ascii", ".ascii \"texto\"", "Cadena sin terminador", ".ascii \"hola\""),
     directive(".space", ".space bytes", "Reserva bytes a cero", ".space 8"),
     directive(".zero", ".zero bytes", "Igual que .space", ".zero 8"),
+    directive(".skip", ".skip bytes", "Igual que .space", ".skip 8"),
     directive(".option", ".option nombre", "Opción del ensamblador (se acepta y no hace nada)", ".option norvc"),
 ];
 
