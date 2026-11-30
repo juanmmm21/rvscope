@@ -5,7 +5,7 @@ use std::io::{self, BufRead, Write};
 
 use rv_asm::Program;
 use rv_core::{AccessKind, Halt, MapError, MemoryError, Model, Processor, Retired, Stats, Trap};
-use rv_isa::{Reg, RegisterStyle};
+use rv_isa::{CompressedInstruction, Instruction, Isa, Reg, RegisterStyle};
 
 /// Tope de ciclos por defecto: de sobra para los programas de clase y aun así un bucle
 /// infinito termina en pocos segundos.
@@ -14,6 +14,7 @@ pub const DEFAULT_MAX_CYCLES: u64 = 10_000_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunOptions {
     pub model: Model,
+    pub isa: Isa,
     pub trace: bool,
     pub max_cycles: u64,
     pub style: RegisterStyle,
@@ -23,6 +24,7 @@ impl Default for RunOptions {
     fn default() -> RunOptions {
         RunOptions {
             model: Model::SingleCycle,
+            isa: Isa::RV32IM,
             trace: false,
             max_cycles: DEFAULT_MAX_CYCLES,
             style: RegisterStyle::Abi,
@@ -128,6 +130,31 @@ fn line_label(program: &Program, pc: u32) -> String {
         .map_or_else(|| "     ".to_string(), |line| format!("L{line:<4}"))
 }
 
+/// Desensamblado de listado y traza: una comprimida se enseña como se escribió y, al lado, la
+/// instrucción de 32 bits que se ejecuta (ADR 0007).
+pub fn describe(
+    instruction: &Instruction,
+    compressed: Option<&CompressedInstruction>,
+    pc: u32,
+    style: RegisterStyle,
+) -> String {
+    let base = instruction.disassemble(pc, style);
+    match compressed {
+        Some(compressed) => format!("{} → {base}", compressed.disassemble(pc, style)),
+        None => base,
+    }
+}
+
+/// Palabra con su ancho real: una comprimida son 4 cifras, alineadas a la derecha para que las
+/// columnas no se muevan.
+pub fn word_hex(word: u32, compressed: bool) -> String {
+    if compressed {
+        format!("{:>8}", format!("{:04x}", word))
+    } else {
+        format!("{word:08x}")
+    }
+}
+
 fn write_trace_line(
     program: &Program,
     cycle: u64,
@@ -135,7 +162,13 @@ fn write_trace_line(
     style: RegisterStyle,
     report: &mut impl Write,
 ) -> io::Result<()> {
-    let text = retired.instruction.disassemble(retired.pc, style);
+    let text = describe(
+        &retired.instruction,
+        retired.compressed.as_ref(),
+        retired.pc,
+        style,
+    );
+    let word = word_hex(retired.word, retired.compressed.is_some());
     let mut effects: Vec<String> = Vec::new();
     if let Some(write) = retired.register_write {
         effects.push(format!("{} = 0x{:08x}", write.reg.name(style), write.value));
@@ -153,9 +186,8 @@ fn write_trace_line(
         ));
     }
     let line = format!(
-        "{cycle:>8}  {:08x}  {:08x}  {}  {text:<28} {}",
+        "{cycle:>8}  {:08x}  {word}  {}  {text:<28} {}",
         retired.pc,
-        retired.word,
         line_label(program, retired.pc),
         effects.join("; ")
     );

@@ -6,16 +6,17 @@ use std::fs;
 use std::io;
 use std::process::ExitCode;
 
-use rv_asm::{Program, assemble};
-use rv_isa::{Group, INSTRUCTIONS, PSEUDO_INSTRUCTIONS, RegisterStyle};
+use rv_asm::{Layout, Program, assemble_with_isa};
+use rv_isa::{Group, INSTRUCTIONS, Isa, PSEUDO_INSTRUCTIONS, RegisterStyle};
 
-use run::{RunOptions, run_program};
+use run::{RunOptions, describe, run_program, word_hex};
 use rv_core::Model;
 
 const USAGE: &str = "uso: rvscope <orden>
 
 órdenes:
-  asm <fichero.s>   ensambla y muestra el listado (dirección, palabra, instrucción, línea)
+  asm <fichero.s> [--isa <isa>]
+                    ensambla y muestra el listado (dirección, palabra, instrucción, línea)
   run <fichero.s> [opciones]
                     ejecuta el programa; lo que lee sale del stdin y lo que imprime va al
                     stdout; el motivo de la parada, los registros y la traza van al stderr
@@ -25,6 +26,8 @@ const USAGE: &str = "uso: rvscope <orden>
                         5-etapas-forwarding (adelanta resultados a EX; solo espera tras
                         una carga) o 2-vias (doble emisión en orden: hasta dos
                         instrucciones independientes por ciclo)
+      --isa <isa>       rv32im (por defecto) o rv32imc, que añade las instrucciones
+                        comprimidas de 16 bits (de momento solo con --cpu un-ciclo)
       --trace           muestra cada instrucción retirada y lo que cambia
       --max-cycles <n>  tope de ciclos (por defecto 10000000)
       --numeric         registros como x0..x31 en vez de sus nombres del ABI
@@ -34,13 +37,18 @@ const USAGE: &str = "uso: rvscope <orden>
 fn print_listing(program: &Program, source: &str) {
     let lines: Vec<&str> = source.lines().collect();
     for entry in &program.listing {
-        let text = entry
-            .instruction
-            .disassemble(entry.address, RegisterStyle::Abi);
+        let text = describe(
+            &entry.instruction,
+            entry.compressed.as_ref(),
+            entry.address,
+            RegisterStyle::Abi,
+        );
         let original = lines.get(entry.line - 1).map_or("", |line| line.trim());
         println!(
-            "{:08x}  {:08x}  {text:<28} {:>4}: {original}",
-            entry.address, entry.word, entry.line
+            "{:08x}  {}  {text:<28} {:>4}: {original}",
+            entry.address,
+            word_hex(entry.word, entry.compressed.is_some()),
+            entry.line
         );
     }
     if !program.data.bytes.is_empty() {
@@ -52,8 +60,8 @@ fn print_listing(program: &Program, source: &str) {
     }
 }
 
-/// Lee y ensambla `path`; si falla, ya ha contado por qué en el stderr.
-fn load(path: &str) -> Option<(Program, String)> {
+/// Lee y ensambla `path` para `isa`; si falla, ya ha contado por qué en el stderr.
+fn load(path: &str, isa: Isa) -> Option<(Program, String)> {
     let source = match fs::read_to_string(path) {
         Ok(source) => source,
         Err(error) => {
@@ -61,7 +69,7 @@ fn load(path: &str) -> Option<(Program, String)> {
             return None;
         }
     };
-    match assemble(&source) {
+    match assemble_with_isa(&source, Layout::default(), isa) {
         Ok(program) => Some((program, source)),
         Err(errors) => {
             for error in &errors {
@@ -72,8 +80,37 @@ fn load(path: &str) -> Option<(Program, String)> {
     }
 }
 
-fn run_asm(path: &str) -> ExitCode {
-    match load(path) {
+fn parse_isa(name: Option<&&str>) -> Result<Isa, String> {
+    let name = name.ok_or("--isa necesita el nombre de una ISA (rv32im o rv32imc)")?;
+    name.parse().map_err(|error| format!("--isa: {error}"))
+}
+
+/// Separa el fichero y la ISA de `asm`, en cualquier orden.
+fn parse_asm_args<'a>(args: &[&'a str]) -> Result<(&'a str, Isa), String> {
+    let mut isa = Isa::default();
+    let mut path: Option<&str> = None;
+    let mut rest = args.iter();
+    while let Some(&arg) = rest.next() {
+        match arg {
+            "--isa" => isa = parse_isa(rest.next())?,
+            flag if flag.starts_with("--") => return Err(format!("opción desconocida: {flag}")),
+            file if path.is_none() => path = Some(file),
+            extra => return Err(format!("sobra «{extra}»: asm ensambla un solo fichero")),
+        }
+    }
+    path.map(|path| (path, isa))
+        .ok_or_else(|| "falta el fichero que ensamblar".to_string())
+}
+
+fn run_asm(args: &[&str]) -> ExitCode {
+    let (path, isa) = match parse_asm_args(args) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            eprintln!("rvscope asm: {message}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match load(path, isa) {
         Some((program, source)) => {
             print_listing(&program, &source);
             ExitCode::SUCCESS
@@ -89,6 +126,7 @@ fn parse_run_args<'a>(args: &[&'a str]) -> Result<(&'a str, RunOptions), String>
     let mut rest = args.iter();
     while let Some(&arg) = rest.next() {
         match arg {
+            "--isa" => options.isa = parse_isa(rest.next())?,
             "--trace" => options.trace = true,
             "--numeric" => options.style = RegisterStyle::Numeric,
             "--cpu" => {
@@ -115,6 +153,14 @@ fn parse_run_args<'a>(args: &[&'a str]) -> Result<(&'a str, RunOptions), String>
             extra => return Err(format!("sobra «{extra}»: run ejecuta un solo fichero")),
         }
     }
+    // Los segmentados aún buscan siempre 4 bytes alineados: con comprimidas darían una traza
+    // que no es la de la ISA elegida.
+    if options.isa.compressed && options.model != Model::SingleCycle {
+        return Err(format!(
+            "--isa {}: por ahora solo el modelo un-ciclo ejecuta instrucciones comprimidas",
+            options.isa.name().to_ascii_lowercase()
+        ));
+    }
     path.map(|path| (path, options))
         .ok_or_else(|| "falta el fichero que ejecutar".to_string())
 }
@@ -127,7 +173,7 @@ fn run_file(args: &[&str]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let Some((program, _)) = load(path) else {
+    let Some((program, _)) = load(path, options.isa) else {
         return ExitCode::FAILURE;
     };
     let stdin = io::stdin();
@@ -172,7 +218,7 @@ fn main() -> ExitCode {
             println!("rvscope {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        ["asm", path] => run_asm(path),
+        ["asm", rest @ ..] => run_asm(rest),
         ["run", rest @ ..] => run_file(rest),
         ["isa"] => {
             print_isa();
@@ -218,5 +264,39 @@ mod tests {
         assert!(parse_run_args(&["a.s", "--cpu"]).is_err());
         assert!(parse_run_args(&["a.s", "--cpu", "turbo"]).is_err());
         assert_eq!(parse_run_args(&["a.s"]).unwrap().1, RunOptions::default());
+    }
+
+    #[test]
+    fn isa_is_chosen_by_name() {
+        let (_, options) = parse_run_args(&["a.s", "--isa", "RV32IMC"]).unwrap();
+        assert_eq!(options.isa, Isa::RV32IMC);
+        assert_eq!(parse_run_args(&["a.s"]).unwrap().1.isa, Isa::RV32IM);
+        assert!(parse_run_args(&["a.s", "--isa"]).is_err());
+        let unknown = parse_run_args(&["a.s", "--isa", "rv64gc"]).unwrap_err();
+        assert!(unknown.contains("rv64gc"), "{unknown}");
+        let pipelined = parse_run_args(&["a.s", "--isa", "rv32imc", "--cpu", "2-vias"]);
+        assert!(pipelined.unwrap_err().contains("un-ciclo"));
+        assert!(parse_run_args(&["a.s", "--isa", "rv32im", "--cpu", "2-vias"]).is_ok());
+
+        assert_eq!(
+            parse_asm_args(&["--isa", "rv32imc", "a.s"]),
+            Ok(("a.s", Isa::RV32IMC))
+        );
+        assert_eq!(parse_asm_args(&["a.s"]), Ok(("a.s", Isa::RV32IM)));
+        assert!(parse_asm_args(&[]).is_err());
+        assert!(parse_asm_args(&["a.s", "b.s"]).is_err());
+        assert!(parse_asm_args(&["a.s", "--trace"]).is_err());
+    }
+
+    #[test]
+    fn compressed_words_are_four_digits_wide() {
+        let source = "c.li a0, 5\naddi a0, a0, 1\n";
+        let program = assemble_with_isa(source, Layout::default(), Isa::RV32IMC).unwrap();
+        let words: Vec<String> = program
+            .listing
+            .iter()
+            .map(|entry| word_hex(entry.word, entry.compressed.is_some()))
+            .collect();
+        assert_eq!(words, ["    4515", "00150513"]);
     }
 }
