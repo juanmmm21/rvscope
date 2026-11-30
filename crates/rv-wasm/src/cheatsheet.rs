@@ -81,8 +81,10 @@ pub fn cheat_sheet() -> CheatSheet {
         .collect();
     CheatSheet {
         groups,
+        // Como las de 32 bits: las de RV64C esperan a que la web pueda elegir RV64.
         compressed: COMPRESSED_INSTRUCTIONS
             .iter()
+            .filter(|spec| spec.available_in(Base::Rv32))
             .map(cheat_compressed)
             .collect(),
         pseudo_instructions: &PSEUDO_INSTRUCTIONS,
@@ -240,7 +242,7 @@ mod tests {
     #[test]
     fn every_compressed_instruction_has_its_card() {
         let sheet = cheat_sheet();
-        assert_eq!(sheet.compressed.len(), COMPRESSED_INSTRUCTIONS.len());
+        assert_eq!(sheet.compressed.len(), 27);
         for instruction in &sheet.compressed {
             assert!(
                 instruction.example.starts_with(instruction.name),
