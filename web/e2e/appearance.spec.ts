@@ -310,3 +310,24 @@ test('con movimiento reducido no hay transiciones', async ({ page }) => {
   );
   expect(durations).toEqual([]);
 });
+
+test('Alt+Mayús y un número abren cada vista, también desde el editor', async ({ page }) => {
+  await page.goto('/');
+  const tab = (id: string) => page.locator(`#tab-${id}`);
+  const source = await page.locator('.cm-content').textContent();
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Alt+Shift+Digit3');
+  await expect(tab('memory')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#view-code')).toBeHidden();
+  // El foco estaba en el editor, que se ha cerrado: pasa a la pestaña abierta.
+  await expect(tab('memory')).toBeFocused();
+  await expect(tab('memory')).toHaveAttribute('aria-keyshortcuts', 'Alt+Shift+3');
+  await page.keyboard.press('Alt+Shift+Digit5');
+  await expect(tab('devices')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Alt+Shift+Digit1');
+  await expect(tab('code')).toHaveAttribute('aria-selected', 'true');
+  // El editor no recibe el carácter del atajo.
+  await expect(page.locator('.cm-content')).toHaveText(source ?? '');
+  await page.reload();
+  await expect(tab('code')).toHaveAttribute('aria-selected', 'true');
+});
