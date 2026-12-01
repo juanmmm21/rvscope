@@ -68,6 +68,16 @@ de un ciclo y pasan los riscv-tests de lo que admiten.
 - RV64 ensancha registros, direcciones, cables de la ruta de datos, la tabla de memoria y la caché.
   Es la parte más larga y va en varias casillas.
 - La chuleta crece con dos grupos nuevos (comprimidas y las de 64 bits), sin recortar nada.
+  El panel enseña todo (cada entrada dice si es solo de RV32 o de RV64, y `slli`/`srli`/`srai` y
+  sus comprimidas llevan también su codificación de RV64). La hoja impresa no cabe en un A4 con
+  todo: la primera hoja sigue siendo la de clase (RV32IM y C, idéntica) y lo de RV64 va en una
+  segunda hoja, el anexo, con lo que cambia de las instrucciones comunes.
+- **La web en RV64** enseña los valores y las direcciones como los ve el programa: registros con
+  16 cifras (en una sola columna), la memoria rotulada con la extensión de signo (la E/S en
+  `0xffffffffffff0000`), dobles palabras y un «Ir a» que rechaza lo que no tiene memoria detrás.
+  La caché sigue rotulando direcciones físicas de 32 bits, porque es lo que indexa y etiqueta; y
+  los mensajes de parada escriben la dirección con las cifras que tenga (mínimo 8), sin ceros de
+  relleno hasta 16.
 - **Ancho en el núcleo** (decidido en la casilla de rv-core de 64 bits): registros, `pc` y
   direcciones son `u64` en las dos bases, sin un tipo por base. En RV32 los modelos solo escriben
   valores de 32 bits (todo resultado se recorta al ancho de la base), así que un valor de RV32 es
