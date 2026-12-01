@@ -60,8 +60,8 @@ pub fn find_pseudo(name: &str, base: Base) -> Option<&'static PseudoSpec> {
 #[rustfmt::skip]
 pub static PSEUDO_INSTRUCTIONS: [PseudoSpec; 41] = [
     pseudo("nop", "nop", "addi x0, x0, 0", "No hace nada", "nop"),
-    pseudo("li", "li rd, imm", "addi rd, x0, imm  ·  o bien  ·  lui rd, %hi(imm); addi rd, rd, %lo(imm)",
-        "Carga una constante de 32 bits", "li a0, 100000"),
+    pseudo("li", "li rd, imm", "addi rd, x0, imm  ·  o bien  ·  lui rd, %hi(imm); addi rd, rd, %lo(imm)  ·  en RV64, addiw y slli + addi",
+        "Carga una constante del ancho del registro (32 o 64 bits)", "li a0, 100000"),
     pseudo("la", "la rd, symbol", "auipc rd, %pcrel_hi(symbol); addi rd, rd, %pcrel_lo(symbol)",
         "Carga la dirección de una etiqueta", "la a0, label"),
     pseudo("lla", "lla rd, symbol", "auipc rd, %pcrel_hi(symbol); addi rd, rd, %pcrel_lo(symbol)",
