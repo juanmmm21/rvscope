@@ -185,7 +185,7 @@ pub const SYSCALLS: &[SyscallInfo] = &[
         kind: SyscallKind::Output,
         arguments: "a0 = entero",
         result: "",
-        description: "Escribe a0 en hexadecimal con 8 cifras (0x0000002a).",
+        description: "Escribe a0 en hexadecimal con todas sus cifras: 8 en RV32 y 16 en RV64.",
     },
     SyscallInfo {
         number: 35,
@@ -193,7 +193,7 @@ pub const SYSCALLS: &[SyscallInfo] = &[
         kind: SyscallKind::Output,
         arguments: "a0 = entero",
         result: "",
-        description: "Escribe los 32 bits de a0.",
+        description: "Escribe todos los bits de a0: 32 en RV32 y 64 en RV64.",
     },
     SyscallInfo {
         number: 36,
