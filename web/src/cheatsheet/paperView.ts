@@ -1,16 +1,39 @@
-import type { Paper, PaperBlock, PaperFormat } from './paper';
+import type { Paper, PaperAnnex, PaperBlock, PaperFormat } from './paper';
 
 // Pinta la hoja imprimible dentro de `container`. En pantalla no se ve (la esconde la hoja de
 // estilos fuera de `@media print`); al imprimir es lo único que sale. Se construye una vez.
 export function renderPaper(container: HTMLElement, paper: Paper): void {
+  const main = page('rvscope · chuleta de RISC-V · RV32IM y C');
+  main.append(formatTable(paper.formats), ...paper.blocks.map((block) => blockElement(block)));
+  const pages = [main];
+  if (paper.annex.blocks.length > 0) {
+    pages.push(annexPage(paper.annex));
+  }
+  container.replaceChildren(...pages);
+}
+
+// Cada hoja es un bloque de tres columnas; la segunda empieza en una página nueva.
+function page(heading: string): HTMLElement {
+  const element = document.createElement('div');
+  element.className = 'paper-page';
   const title = document.createElement('h2');
   title.className = 'paper-title';
-  title.textContent = 'rvscope · chuleta de RISC-V · RV32IM y C';
-  container.replaceChildren(
-    title,
-    formatTable(paper.formats),
-    ...paper.blocks.map((block) => blockElement(block)),
-  );
+  title.textContent = heading;
+  element.append(title);
+  return element;
+}
+
+function annexPage(annex: PaperAnnex): HTMLElement {
+  const element = page('rvscope · anexo RV64 · RV64IM y C');
+  const notes = document.createElement('ul');
+  notes.className = 'paper-notes';
+  for (const note of annex.notes) {
+    const item = document.createElement('li');
+    item.textContent = note;
+    notes.append(item);
+  }
+  element.append(notes, ...annex.blocks.map((block) => blockElement(block)));
+  return element;
 }
 
 // Los seis formatos en una sola tabla de 32 columnas, una por bit, para que los campos de todos

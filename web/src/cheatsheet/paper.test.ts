@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CheatInstruction, CheatSheet, EncodedField, RegisterInfo } from '../core';
-import { paperFormats, paperSheet, registerRanges } from './paper';
+import { annexNotes, paperFormats, paperSheet, registerRanges } from './paper';
 
 function instruction(
   name: string,
@@ -14,6 +14,8 @@ function instruction(
     operation: `rd = ${name}`,
     format,
     extension: 'I',
+    base: 'rv32',
+    rv64_fields: null,
     fields,
     example: name,
     example_word: null,
@@ -115,6 +117,9 @@ describe('paperSheet', () => {
         summary: 'Carga',
         expansion: 'addi rd, zero, imm',
         format: 'CI',
+        bases: 'both',
+        rv64_constraints: null,
+        rv64_fields: null,
         constraints: [],
         fields: [],
         example: 'c.li a0, 1',
@@ -128,6 +133,7 @@ describe('paperSheet', () => {
         expansion: 'addi rd, x0, imm · o bien · lui rd, %hi(imm); addi rd, rd, %lo(imm)',
         summary: 'Carga',
         example: 'li a0, 1',
+        base: 'rv32',
       },
     ],
     directives: [{ name: '.text', syntax: '.text', summary: 'Código', example: '.text' }],
@@ -173,5 +179,61 @@ describe('paperSheet', () => {
       },
     ]);
     expect(paperSheet(sheet).formats.map((format) => format.format)).toEqual(['I']);
+  });
+});
+
+describe('anexo de RV64', () => {
+  const slli: CheatInstruction = {
+    ...ADDI,
+    name: 'slli',
+    rv64_fields: [field('funct6', 31, 26, 0)],
+  };
+  const addiw: CheatInstruction = { ...ADDI, name: 'addiw', base: 'rv64' };
+  const sheet: CheatSheet = {
+    groups: [
+      { id: 'arithmetic', title: 'Aritméticas', instructions: [ADDI, slli] },
+      { id: 'rv64', title: 'Solo RV64', instructions: [addiw] },
+    ],
+    compressed: [],
+    pseudo_instructions: [
+      {
+        name: 'sext.w',
+        syntax: 'sext.w rd, rs',
+        expansion: 'addiw rd, rs, 0',
+        summary: 'Extiende el signo',
+        example: 'sext.w a0, a1',
+        base: 'rv64',
+      },
+    ],
+    directives: [],
+    syscalls: [],
+    registers: [],
+  };
+
+  it('la primera hoja se queda con lo de RV32 y lo de RV64 va al anexo', () => {
+    const paper = paperSheet(sheet);
+    expect(paper.blocks.map((block) => block.title)).toEqual([
+      'Aritméticas',
+      'Comprimidas (extensión C)',
+      'Pseudoinstrucciones',
+      'Directivas',
+      'Llamadas al sistema (ecall)',
+      'Registros y convenio ABI',
+    ]);
+    expect(paper.blocks[0]?.rows.map((row) => row.name)).toEqual(['addi', 'slli']);
+    expect(paper.blocks[2]?.rows).toEqual([]);
+    expect(
+      paper.annex.blocks.map((block) => [block.id, block.rows.map((row) => row.name)]),
+    ).toEqual([
+      ['paper-annex-instructions', ['addiw']],
+      ['paper-annex-pseudo', ['sext.w']],
+    ]);
+  });
+
+  it('las notas salen de los datos', () => {
+    expect(annexNotes([ADDI, slli], [])).toEqual([
+      'Registros, pc y direcciones de 64 bits; la E/S está en 0xffffffffffff0000.',
+      'slli: shamt de 6 bits (hasta 63), con funct6 en 31–26.',
+    ]);
   });
 });
