@@ -60,10 +60,12 @@ export function radioGroup<T extends string>(
 export class RegisterPanel {
   readonly #values: HTMLElement[] = [];
   readonly #rows: HTMLElement[] = [];
+  readonly #target: HTMLElement;
   #format: ValueFormat = 'hex';
   #last: Snapshot | null = null;
 
   constructor(target: HTMLElement, formats: HTMLElement, registers: readonly RegisterInfo[]) {
+    this.#target = target;
     radioGroup(formats, 'register-format', VALUE_FORMATS, this.#format, (format) => {
       this.#format = format;
       target.dataset.format = format;
@@ -94,6 +96,8 @@ export class RegisterPanel {
     this.#last = snapshot;
     const changed = new Set(snapshot?.changed ?? []);
     const xlen = xlenOf(snapshot?.isa);
+    // Con 16 cifras no caben dos columnas en el panel lateral: la hoja de estilos lo ajusta.
+    this.#target.dataset.xlen = String(xlen);
     this.#values.forEach((value, index) => {
       const text = formatValue(snapshot?.registers[index] ?? 0n, this.#format, xlen);
       if (value.textContent !== text) {

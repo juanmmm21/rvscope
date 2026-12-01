@@ -124,3 +124,56 @@ test('el enlace lleva la ISA, y uno de antes abre en RV32IM', async ({ page, bro
   await expect(visitor.locator('#assembly-status')).toContainText('extensión C');
   await other.close();
 });
+
+// RV64: un valor por encima de 2^53 tiene que verse con todas sus cifras, sin redondear, y la
+// memoria con las direcciones como las escribe el programa.
+const RV64 = [
+  'li a0, 0x123456789abcdef1',
+  'lui t0, 0xffff1',
+  'sd a0, 0(t0)',
+  'ld a1, 0(t0)',
+  'li a7, 10',
+  'ecall',
+];
+
+test('en RV64 los registros y la memoria guardan los 64 bits exactos', async ({ page }) => {
+  await open(page);
+  const isa = page.locator('#isa');
+  await expect(isa.locator('option')).toHaveText(['RV32IM', 'RV32IMC', 'RV64IM', 'RV64IMC']);
+  await isa.selectOption('rv64im');
+  await typeSource(page, RV64);
+  await expect(page.locator('#assembly-status')).toContainText('ensamblado');
+  await page.locator('#run').click();
+  await expect(page.locator('#run-status')).toContainText('terminado con código 0');
+
+  const value = (abi: string) =>
+    page
+      .locator('.register', { has: page.locator('.register-name', { hasText: abi }) })
+      .locator('.register-value');
+  await expect(value('a0')).toHaveText('0x123456789abcdef1');
+  await expect(value('a1')).toHaveText('0x123456789abcdef1');
+  await expect(value('t0')).toHaveText('0xffffffffffff1000');
+  await page.locator('#register-format input[value="unsigned"]').check({ force: true });
+  // 2^53 es 9007199254740992: un `number` lo habría redondeado.
+  await expect(value('a0')).toHaveText('1311768467463790321');
+
+  await openView(page, 'Memoria');
+  await page.locator('#memory-goto-input').fill('t0');
+  await page.locator('#memory-goto-button').click();
+  await expect(page.locator('#memory-status')).toContainText('0xffffffffffff1000');
+  await page.locator('#memory-unit input[value="double"]').check({ force: true });
+  await expect(page.locator('.memory-cell[data-target="true"]')).toHaveText('0x123456789abcdef1');
+  // Sin la extensión de signo no hay memoria detrás.
+  await page.locator('#memory-goto-input').fill('0xffff1000');
+  await page.locator('#memory-goto-button').click();
+  await expect(page.locator('#memory-status')).toContainText('no tiene memoria detrás');
+
+  // Volver a RV32 quita las dobles palabras y deja la vista en palabras.
+  await isa.selectOption('rv32im');
+  await openView(page, 'Código');
+  await typeSource(page, ['li a0, 1', 'li a7, 10', 'ecall']);
+  await openView(page, 'Memoria');
+  await expect(page.locator('#assembly-status')).toContainText('ensamblado');
+  await expect(page.locator('#memory-unit input[value="double"]')).toHaveCount(0);
+  await expect(page.locator('#memory-unit input[value="word"]')).toBeChecked();
+});
