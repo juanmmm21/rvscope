@@ -458,7 +458,7 @@ fn the_isa_is_chosen_like_the_model() {
     let isas = Session::isas();
     assert_eq!(
         isas.iter().map(|isa| isa.id).collect::<Vec<_>>(),
-        ["rv32im", "rv32imc"]
+        ["rv32im", "rv32imc", "rv64im", "rv64imc"]
     );
     assert_eq!(isas[1].label, "RV32IMC");
     assert!(isas[1].compressed && !isas[0].compressed);
@@ -468,12 +468,8 @@ fn the_isa_is_chosen_like_the_model() {
         session.set_isa("rv64gc"),
         Err(SessionError::UnknownIsa(_))
     ));
-    // El núcleo ya ejecuta RV64, pero la web todavía no recibe valores de 64 bits enteros.
-    assert_eq!(
-        session.set_isa("rv64im"),
-        Err(SessionError::IsaNotInWeb("RV64IM"))
-    );
-    assert_eq!(session.isa(), rv_isa::Isa::RV32IM);
+    assert_eq!(isas[3].label, "RV64IMC");
+    assert!(isas[3].title.starts_with("RV64IMC"));
     // Sin C, una comprimida es un error en su línea y columna.
     let report = session.assemble(MIXED).unwrap();
     assert!(!report.ok);
@@ -547,4 +543,27 @@ fn changing_the_isa_drops_a_program_assembled_with_the_other() {
     assert!(session.assemble(FACTORIAL).unwrap().ok);
     assert_eq!(run_to_end(&mut session), RunStop::Halted);
     assert_eq!(session.snapshot().unwrap().registers[10], 720);
+}
+
+// En RV64 la sesión entrega los valores enteros: un registro por encima de 2^53 llega exacto.
+#[test]
+fn rv64_values_reach_the_snapshot_whole() {
+    let mut session = Session::new();
+    session.set_isa("rv64im").unwrap();
+    let report = session
+        .assemble("li a0, 0x123456789abcdef1\nlui t0, 0xffff1\nsd a0, 0(t0)\nli a7, 10\necall\n")
+        .unwrap();
+    assert!(report.ok, "{:?}", report.errors);
+    let snapshot = session.snapshot().unwrap();
+    assert_eq!(snapshot.isa, "rv64im");
+    while session.step().unwrap() == StepOutcome::Stepped {}
+    let snapshot = session.snapshot().unwrap();
+    assert_eq!(snapshot.registers[10], 0x1234_5678_9abc_def1);
+    assert_eq!(snapshot.registers[5], 0xffff_ffff_ffff_1000);
+    // Los 8 bytes de `sd` en la pantalla, leídos por su dirección física.
+    let bytes = session.read_memory(0xffff_1000, 8).unwrap();
+    assert_eq!(
+        u64::from_le_bytes(bytes.try_into().unwrap()),
+        0x1234_5678_9abc_def1
+    );
 }
