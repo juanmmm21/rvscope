@@ -1,17 +1,23 @@
 import type { Label, Region, RegisterInfo, Snapshot } from '../core';
-import { asciiChar, hexByte, hexWord } from './format';
+import { asciiChar, hexByte, hexValue, hexWord, type Xlen } from './format';
 
 // Lógica de la vista de memoria sin DOM: qué página se ve, cómo se parte en celdas y qué se
 // resalta. Los bytes los da siempre el núcleo (`readMemory`).
 
-export type MemoryUnit = 'word' | 'byte';
+export type MemoryUnit = 'double' | 'word' | 'byte';
+
+const UNIT_BYTES: Record<MemoryUnit, number> = { double: 8, word: 4, byte: 1 };
+
+// Las dobles palabras solo tienen sentido en RV64, donde las mueven `ld` y `sd`.
+export function unitsFor(xlen: Xlen): readonly MemoryUnit[] {
+  return xlen === 64 ? ['double', 'word', 'byte'] : ['word', 'byte'];
+}
 
 export const ROW_BYTES = 16;
 export const PAGE_ROWS = 16;
 export const PAGE_BYTES = ROW_BYTES * PAGE_ROWS;
 
-const ADDRESS_SPACE = 2 ** 32;
-const LAST_PAGE = ADDRESS_SPACE - PAGE_BYTES;
+const LAST_PAGE = 2 ** 32 - PAGE_BYTES;
 
 export interface AccessMark {
   readonly kind: 'load' | 'store';
@@ -27,6 +33,17 @@ const WIDTH_BYTES = { byte: 1, half: 2, word: 4, double: 8 } as const;
 // (ADR 0007, punto 8). En RV32 es el mismo número.
 export function physicalAddress(address: bigint): number {
   return Number(BigInt.asUintN(32, address));
+}
+
+// Lo contrario: la dirección con la que el programa llega a una física. En RV64 es la extensión
+// de signo (la E/S se ve en 0xFFFF_FFFF_FFFF_0000, como la escribe el programa).
+export function programAddress(physical: number, xlen: Xlen): bigint {
+  const address = BigInt(physical >>> 0);
+  return xlen === 64 ? BigInt.asUintN(64, BigInt.asIntN(32, address)) : address;
+}
+
+export function addressText(physical: number, xlen: Xlen): string {
+  return xlen === 64 ? hexValue(programAddress(physical, 64), 64) : hexWord(physical);
 }
 
 // Accesos a datos del último ciclo: los de la etapa MEM en los segmentados y el de la única
@@ -78,6 +95,7 @@ export function clampPage(start: number): number {
 
 export interface CellMarks {
   readonly accesses: readonly AccessMark[];
+  readonly xlen: Xlen;
   // Dirección pedida con «Ir a», hasta la siguiente navegación.
   readonly target: number | null;
   readonly sp: number | null;
@@ -109,7 +127,7 @@ export function memoryRows(
   unit: MemoryUnit,
   marks: CellMarks,
 ): MemoryRow[] {
-  const size = unit === 'word' ? 4 : 1;
+  const size = UNIT_BYTES[unit];
   const rows: MemoryRow[] = [];
   for (let offset = 0; offset + ROW_BYTES <= bytes.length; offset += ROW_BYTES) {
     const rowAddress = start + offset;
@@ -118,15 +136,15 @@ export function memoryRows(
     for (let i = 0; i < ROW_BYTES; i += size) {
       const address = rowAddress + i;
       let text: string;
-      if (size === 4) {
-        const value =
-          (bytes[offset + i] ?? 0) |
-          ((bytes[offset + i + 1] ?? 0) << 8) |
-          ((bytes[offset + i + 2] ?? 0) << 16) |
-          ((bytes[offset + i + 3] ?? 0) << 24);
-        text = hexWord(value);
-      } else {
+      if (size === 1) {
         text = hexByte(bytes[offset + i] ?? 0);
+      } else {
+        // Little-endian: el byte de la dirección más baja es el de menos peso.
+        let value = 0n;
+        for (let b = size - 1; b >= 0; b -= 1) {
+          value = (value << 8n) | BigInt(bytes[offset + i + b] ?? 0);
+        }
+        text = hexValue(value, size === 8 ? 64 : 32);
       }
       const access = marks.accesses.find((mark) =>
         overlaps(address, size, mark.address, mark.size),
@@ -143,7 +161,12 @@ export function memoryRows(
     for (let i = 0; i < ROW_BYTES; i += 1) {
       ascii += asciiChar(bytes[offset + i] ?? 0);
     }
-    rows.push({ address: rowAddress, addressText: hexWord(rowAddress), cells, ascii });
+    rows.push({
+      address: rowAddress,
+      addressText: addressText(rowAddress, marks.xlen),
+      cells,
+      ascii,
+    });
   }
   return rows;
 }
@@ -152,6 +175,7 @@ export interface AddressContext {
   readonly labels: readonly Label[];
   readonly registers: readonly RegisterInfo[];
   readonly values: readonly bigint[];
+  readonly xlen: Xlen;
 }
 
 export type ParsedAddress =
@@ -160,19 +184,13 @@ export type ParsedAddress =
 
 const TOKEN = /\s*(?:([+-])|(0x[0-9a-f_]+|0b[01_]+|[0-9][0-9_]*)|([A-Za-z_.$][\w.$]*))/iy;
 
-function parseNumber(text: string): number {
+function parseNumber(text: string): bigint {
   const digits = text.replaceAll('_', '');
-  const lower = digits.toLowerCase();
-  if (lower.startsWith('0x')) {
-    return parseInt(lower.slice(2), 16);
-  }
-  if (lower.startsWith('0b')) {
-    return parseInt(lower.slice(2), 2);
-  }
-  return parseInt(digits, 10);
+  // `BigInt` entiende `0x`, `0b` y decimal tal cual, sin perder cifras por encima de 2^53.
+  return BigInt(digits.toLowerCase());
 }
 
-function resolveName(name: string, context: AddressContext): number | null {
+function resolveName(name: string, context: AddressContext): bigint | null {
   const lower = name.toLowerCase();
   // `fp` es otro nombre de `s0`, como en el ensamblador.
   const register =
@@ -180,22 +198,25 @@ function resolveName(name: string, context: AddressContext): number | null {
       ? context.registers.find((info) => info.index === 8)
       : context.registers.find((info) => info.abi === lower || info.name === lower);
   if (register !== undefined) {
-    return physicalAddress(context.values[register.index] ?? 0n);
+    return BigInt.asUintN(context.xlen, context.values[register.index] ?? 0n);
   }
-  return context.labels.find((label) => label.name === name)?.address ?? null;
+  const label = context.labels.find((candidate) => candidate.name === name);
+  return label === undefined ? null : programAddress(label.address, context.xlen);
 }
 
 // «Ir a»: un número (hex, binario o decimal), una etiqueta o un registro, sumando o restando
-// más términos: `0x10000000`, `n`, `sp`, `sp + 8`, `array + 0x10`.
+// más términos: `0x10000000`, `n`, `sp`, `sp + 8`, `array + 0x10`. Se calcula con el ancho de
+// la ISA, como el procesador, y se traduce a la dirección física que se enseña.
 export function parseAddress(input: string, context: AddressContext): ParsedAddress {
   const text = input.trim();
   if (text === '') {
     return { ok: false, message: 'escribe una dirección, una etiqueta o un registro' };
   }
-  let total = 0;
-  let sign: 1 | -1 | null = 1;
+  const xlen = context.xlen;
+  const limit = 1n << BigInt(xlen);
+  let total = 0n;
+  let sign: 1n | -1n | null = 1n;
   let position = 0;
-  TOKEN.lastIndex = 0;
   while (position < text.length) {
     TOKEN.lastIndex = position;
     const match = TOKEN.exec(text);
@@ -208,24 +229,24 @@ export function parseAddress(input: string, context: AddressContext): ParsedAddr
       if (sign !== null) {
         return { ok: false, message: `sobra «${operator}»` };
       }
-      sign = operator === '-' ? -1 : 1;
+      sign = operator === '-' ? -1n : 1n;
       continue;
     }
     if (sign === null) {
       return { ok: false, message: 'falta un + o un - entre dos términos' };
     }
-    let value: number;
+    let value: bigint;
     if (number !== undefined) {
       value = parseNumber(number);
-      if (!Number.isFinite(value) || value >= ADDRESS_SPACE) {
-        return { ok: false, message: `${number} no cabe en 32 bits` };
+      if (value >= limit) {
+        return { ok: false, message: `${number} no cabe en ${String(xlen)} bits` };
       }
     } else if (name !== undefined) {
       const resolved = resolveName(name, context);
       if (resolved === null) {
         return { ok: false, message: `no hay ninguna etiqueta ni registro «${name}»` };
       }
-      value = resolved >>> 0;
+      value = resolved;
     } else {
       return { ok: false, message: `no entiendo «${text.slice(position).trim()}»` };
     }
@@ -235,6 +256,16 @@ export function parseAddress(input: string, context: AddressContext): ParsedAddr
   if (sign !== null) {
     return { ok: false, message: 'la expresión termina en un operador' };
   }
-  // Como en el procesador, las direcciones dan la vuelta en 32 bits.
-  return { ok: true, address: ((total % ADDRESS_SPACE) + ADDRESS_SPACE) % ADDRESS_SPACE };
+  // Como en el procesador, las direcciones dan la vuelta en el ancho de la ISA.
+  const address = BigInt.asUintN(xlen, total);
+  const physical = physicalAddress(address);
+  // En RV64 solo hay memoria detrás de la extensión de signo de una dirección de 32 bits
+  // (ADR 0007): cualquier otra sería un acceso fuera del mapa.
+  if (programAddress(physical, xlen) !== address) {
+    return {
+      ok: false,
+      message: `${hexValue(address, xlen)} no tiene memoria detrás: en RV64 los 32 bits altos repiten el bit 31`,
+    };
+  }
+  return { ok: true, address: physical };
 }

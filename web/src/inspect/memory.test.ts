@@ -2,13 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { DataAccess, Region, RegisterInfo, Slot, Snapshot, StageSnapshot } from '../core';
 import {
   PAGE_BYTES,
+  addressText,
   clampPage,
   lastDataAccesses,
   memoryRows,
   pageFor,
   parseAddress,
   physicalAddress,
+  programAddress,
   regionAt,
+  unitsFor,
   type AddressContext,
 } from './memory';
 
@@ -109,6 +112,25 @@ describe('physicalAddress', () => {
   });
 });
 
+describe('programAddress', () => {
+  it('en RV32 es la misma dirección', () => {
+    expect(programAddress(0xffff0000, 32)).toBe(0xffff0000n);
+    expect(addressText(0xffff0000, 32)).toBe('0xffff0000');
+  });
+
+  it('en RV64 extiende el signo, como la ve el programa', () => {
+    expect(programAddress(0xffff0000, 64)).toBe(0xffffffff_ffff0000n);
+    expect(programAddress(0x7ffffff0, 64)).toBe(0x7ffffff0n);
+    expect(addressText(0xffff0010, 64)).toBe('0xffffffffffff0010');
+    expect(addressText(0x10000000, 64)).toBe('0x0000000010000000');
+  });
+
+  it('las dobles palabras solo se ofrecen en RV64', () => {
+    expect(unitsFor(32)).toEqual(['word', 'byte']);
+    expect(unitsFor(64)).toEqual(['double', 'word', 'byte']);
+  });
+});
+
 describe('páginas', () => {
   it('encuentra el segmento de una dirección', () => {
     expect(regionAt(0x10000004, regions)?.kind).toBe('data');
@@ -138,7 +160,12 @@ describe('memoryRows', () => {
   bytes.set([0x06, 0x00, 0x00, 0x00, 0x68, 0x6f, 0x6c, 0x61], 0);
 
   it('parte en palabras little-endian con su ASCII', () => {
-    const rows = memoryRows(bytes, 0x10000000, 'word', { accesses: [], target: null, sp: null });
+    const rows = memoryRows(bytes, 0x10000000, 'word', {
+      accesses: [],
+      target: null,
+      sp: null,
+      xlen: 32,
+    });
     expect(rows).toHaveLength(2);
     expect(rows[0]?.addressText).toBe('0x10000000');
     expect(rows[0]?.cells.map((cell) => cell.text)).toEqual([
@@ -151,8 +178,25 @@ describe('memoryRows', () => {
     expect(rows[1]?.address).toBe(0x10000010);
   });
 
+  it('en RV64 parte en dobles palabras y rotula las direcciones con 16 cifras', () => {
+    const wide = new Uint8Array(16);
+    wide.set([0xef, 0xcd, 0xab, 0x89, 0x67, 0x45, 0x23, 0xf1], 8);
+    const rows = memoryRows(wide, 0xffff0000, 'double', {
+      accesses: [{ kind: 'store', address: 0xffff0008, size: 8 }],
+      target: null,
+      sp: null,
+      xlen: 64,
+    });
+    expect(rows[0]?.addressText).toBe('0xffffffffffff0000');
+    expect(rows[0]?.cells.map((cell) => cell.text)).toEqual([
+      '0x0000000000000000',
+      '0xf123456789abcdef',
+    ]);
+    expect(rows[0]?.cells.map((cell) => cell.access)).toEqual([null, 'store']);
+  });
+
   it('en bytes da dieciséis celdas por fila', () => {
-    const rows = memoryRows(bytes, 0, 'byte', { accesses: [], target: null, sp: null });
+    const rows = memoryRows(bytes, 0, 'byte', { accesses: [], target: null, sp: null, xlen: 32 });
     expect(rows[0]?.cells).toHaveLength(16);
     expect(rows[0]?.cells[4]?.text).toBe('68');
   });
@@ -165,7 +209,8 @@ describe('memoryRows', () => {
       ] as const,
       target: 0x10000009,
       sp: 0x1000001c,
-    };
+      xlen: 32,
+    } as const;
     const words = memoryRows(bytes, 0x10000000, 'word', marks).flatMap((row) => row.cells);
     expect(words.filter((cell) => cell.access !== null).map((cell) => cell.address)).toEqual([
       0x10000000, 0x10000014,
@@ -192,6 +237,7 @@ describe('parseAddress', () => {
     labels: [{ name: 'n', address: 0x10000000 }],
     registers,
     values,
+    xlen: 32,
   };
 
   function address(text: string): number | string {
@@ -228,5 +274,47 @@ describe('parseAddress', () => {
     expect(address('n + + 4')).toBe('sobra «+»');
     expect(address('n * 2')).toBe('no entiendo «* 2»');
     expect(address('0x100000000')).toBe('0x100000000 no cabe en 32 bits');
+  });
+});
+
+describe('parseAddress en RV64', () => {
+  const registers: RegisterInfo[] = [
+    { index: 2, name: 'x2', abi: 'sp', role: 'pila', saver: 'callee' },
+    { index: 5, name: 'x5', abi: 't0', role: 'temporal', saver: 'caller' },
+  ];
+  const values: bigint[] = [];
+  values[2] = 0x7ffffff0n;
+  values[5] = 0xffffffff_ffff0000n;
+  const context: AddressContext = {
+    labels: [{ name: 'n', address: 0x10000000 }],
+    registers,
+    values,
+    xlen: 64,
+  };
+
+  function address(text: string): number | string {
+    const parsed = parseAddress(text, context);
+    return parsed.ok ? parsed.address : parsed.message;
+  }
+
+  it('lleva a la E/S con la dirección que usa el programa', () => {
+    expect(address('0xffff_ffff_ffff_0000')).toBe(0xffff0000);
+    expect(address('t0 + 4')).toBe(0xffff0004);
+    expect(address('0 - 4')).toBe(0xfffffffc);
+  });
+
+  it('etiquetas y registros como en RV32', () => {
+    expect(address('n + 8')).toBe(0x10000008);
+    expect(address('sp - 16')).toBe(0x7fffffe0);
+  });
+
+  it('rechaza lo que no tiene memoria detrás', () => {
+    expect(address('0xffff0000')).toBe(
+      '0x00000000ffff0000 no tiene memoria detrás: en RV64 los 32 bits altos repiten el bit 31',
+    );
+    expect(address('0x1_0000_0000')).toBe(
+      '0x0000000100000000 no tiene memoria detrás: en RV64 los 32 bits altos repiten el bit 31',
+    );
+    expect(address('0x1_0000_0000_0000_0000')).toBe('0x1_0000_0000_0000_0000 no cabe en 64 bits');
   });
 });

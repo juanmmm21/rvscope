@@ -916,6 +916,7 @@ class Workbench {
       labels: this.#labels,
       registers: this.#core.registers,
       values: snapshot.registers,
+      xlen: xlenOf(snapshot.isa),
     });
     if (snapshot.output !== this.#lastOutput) {
       ui.consoleOutput.textContent = snapshot.output;

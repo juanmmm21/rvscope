@@ -1,8 +1,9 @@
 import type { Region, RegisterInfo, Snapshot } from '../core';
-import { VALUE_FORMATS, formatValue, xlenOf, type ValueFormat } from './format';
+import { VALUE_FORMATS, formatValue, xlenOf, type ValueFormat, type Xlen } from './format';
 import {
   PAGE_BYTES,
   ROW_BYTES,
+  addressText,
   clampPage,
   lastDataAccesses,
   memoryRows,
@@ -10,6 +11,7 @@ import {
   parseAddress,
   physicalAddress,
   regionAt,
+  unitsFor,
   type AddressContext,
   type MemoryUnit,
 } from './memory';
@@ -106,6 +108,7 @@ export class RegisterPanel {
 }
 
 export interface MemorySource {
+  readonly isa: string;
   regions(): readonly Region[];
   readMemory(address: number, length: number): Uint8Array;
 }
@@ -117,10 +120,11 @@ const REGION_NAMES: Record<Region['kind'], string> = {
   io: 'E/S',
 };
 
-const UNITS: readonly { id: MemoryUnit; label: string; description: string }[] = [
-  { id: 'word', label: 'Palabras', description: 'Palabras de 32 bits (little-endian)' },
-  { id: 'byte', label: 'Bytes', description: 'Byte a byte' },
-];
+const UNITS: Record<MemoryUnit, { label: string; description: string }> = {
+  double: { label: 'Dobles', description: 'Dobles palabras de 64 bits (little-endian)' },
+  word: { label: 'Palabras', description: 'Palabras de 32 bits (little-endian)' },
+  byte: { label: 'Bytes', description: 'Byte a byte' },
+};
 
 // Índice de `sp` en el banco de registros.
 const SP = 2;
@@ -145,6 +149,7 @@ export class MemoryPanel {
   #regions: readonly Region[] = [];
   #regionInputs = new Map<Region['kind'], HTMLInputElement>();
   #unit: MemoryUnit = 'word';
+  #xlen: Xlen = 32;
   #page = 0;
   #followSp = true;
   #loadedOnce = false;
@@ -156,10 +161,7 @@ export class MemoryPanel {
   constructor(ui: MemoryElements, onError: (error: unknown) => void) {
     this.#ui = ui;
     this.#onError = onError;
-    radioGroup(ui.units, 'memory-unit', UNITS, this.#unit, (unit) => {
-      this.#unit = unit;
-      this.#paint();
-    });
+    this.#paintUnits();
     ui.gotoForm.addEventListener('submit', (event) => {
       event.preventDefault();
       this.#goto(ui.gotoInput.value);
@@ -198,13 +200,21 @@ export class MemoryPanel {
     this.#source = source;
     this.#regions = source.regions();
     this.#message = null;
+    const xlen = xlenOf(source.isa);
+    if (xlen !== this.#xlen) {
+      this.#xlen = xlen;
+      if (!unitsFor(xlen).includes(this.#unit)) {
+        this.#unit = 'word';
+      }
+      this.#paintUnits();
+    }
     this.#regionInputs = radioGroup(
       this.#ui.regions,
       'memory-region',
       this.#regions.map((region) => ({
         id: region.kind,
         label: REGION_NAMES[region.kind],
-        description: `${REGION_NAMES[region.kind]}: desde 0x${region.base.toString(16).padStart(8, '0')}`,
+        description: `${REGION_NAMES[region.kind]}: desde ${addressText(region.base, xlen)}`,
       })),
       'stack',
       (kind) => {
@@ -236,6 +246,14 @@ export class MemoryPanel {
     this.#snapshot = snapshot;
     this.#context = context;
     this.#paint();
+  }
+
+  #paintUnits(): void {
+    const options = unitsFor(this.#xlen).map((id) => ({ id, ...UNITS[id] }));
+    radioGroup(this.#ui.units, 'memory-unit', options, this.#unit, (unit) => {
+      this.#unit = unit;
+      this.#paint();
+    });
   }
 
   #setDisabled(disabled: boolean): void {
@@ -310,6 +328,7 @@ export class MemoryPanel {
       accesses: lastDataAccesses(snapshot),
       target: this.#target,
       sp,
+      xlen: this.#xlen,
     });
     this.#paintGrid(rows);
     this.#reveal(rows);
@@ -321,7 +340,7 @@ export class MemoryPanel {
     }
     ui.followSp.checked = this.#followSp;
     const end = this.#page + PAGE_BYTES - 1;
-    const range = `0x${this.#page.toString(16).padStart(8, '0')} – 0x${end.toString(16).padStart(8, '0')}`;
+    const range = `${addressText(this.#page, this.#xlen)} – ${addressText(end, this.#xlen)}`;
     if (this.#message !== null) {
       ui.status.dataset.state = 'error';
       ui.status.textContent = this.#message;
@@ -362,7 +381,7 @@ export class MemoryPanel {
           return;
         }
         td.textContent = cell.text;
-        td.title = `0x${cell.address.toString(16).padStart(8, '0')}`;
+        td.title = addressText(cell.address, this.#xlen);
         setFlag(td, 'access', cell.access);
         setFlag(td, 'target', cell.target ? 'true' : null);
         setFlag(td, 'sp', cell.sp ? 'true' : null);
