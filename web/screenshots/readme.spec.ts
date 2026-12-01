@@ -126,6 +126,32 @@ test('periféricos', async ({ page }) => {
   await shoot(page, 'devices-light', page.locator('#devices'));
 });
 
+test('comprimidas', async ({ page }) => {
+  await open(page, 'light');
+  await loadExample(page, 'comprimidas');
+  await expect(page.locator('#isa')).toHaveValue('rv32imc');
+  // Dentro de `suma`: el listado alterna 2 y 4 bytes y los registros ya tienen el vector.
+  await step(page, 9);
+  await shoot(page, 'compressed-light');
+});
+
+test('64 bits', async ({ page }) => {
+  // Más alta que las demás: los registros de 16 cifras van en una columna y la consola, debajo;
+  // el editor se estira (como si se arrastrara su asa) para que quepa el programa entero.
+  await page.setViewportSize({ width: 1440, height: 1340 });
+  await page.addInitScript(() => {
+    localStorage.setItem('rvscope.layout', JSON.stringify({ source: 980 }));
+  });
+  await open(page, 'dark');
+  await loadExample(page, 'rv64');
+  await expect(page.locator('#isa')).toHaveValue('rv64im');
+  await page.locator('#speed').fill('10');
+  await page.locator('#run').click();
+  await expect(page.locator('#run-status')).toContainText('terminado', { timeout: 20_000 });
+  await expect(page.locator('#console-output')).toContainText('2880067194370816120');
+  await shoot(page, 'rv64-dark');
+});
+
 test('chuleta', async ({ page }) => {
   await open(page, 'dark');
   await page.locator('#cheatsheet-toggle').click();
