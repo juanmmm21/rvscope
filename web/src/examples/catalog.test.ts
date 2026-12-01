@@ -13,13 +13,15 @@ describe('catálogo de ejemplos', () => {
     }
   });
 
-  it('solo el de comprimidas pide una ISA, la que tiene la extensión C', () => {
+  it('solo los de comprimidas y 64 bits piden una ISA, la que nombra su comentario', () => {
     const catalog = buildCatalog(exampleFiles);
     expect(
       catalog.filter((example) => example.isa !== undefined).map((example) => example.id),
-    ).toEqual(['comprimidas']);
+    ).toEqual(['comprimidas', 'rv64']);
     expect(findExample(catalog, 'comprimidas').isa).toBe('rv32imc');
     expect(findExample(catalog, 'comprimidas').source).toContain('RV32IMC');
+    expect(findExample(catalog, 'rv64').isa).toBe('rv64im');
+    expect(findExample(catalog, 'rv64').source).toContain('RV64IM');
   });
 
   it('abre por defecto un ejemplo que existe', () => {

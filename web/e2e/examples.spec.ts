@@ -35,7 +35,7 @@ async function edit(page: Page): Promise<void> {
   await page.keyboard.type('\n# cambio mío');
 }
 
-test('la lista enseña los siete ejemplos y marca el que está en el editor', async ({ page }) => {
+test('la lista enseña los ocho ejemplos y marca el que está en el editor', async ({ page }) => {
   await open(page);
   await page.locator('#examples-open').click();
   const dialog = page.locator('#examples');
@@ -49,6 +49,7 @@ test('la lista enseña los siete ejemplos y marca el que está en el editor', as
     'Caché',
     'Periféricos',
     'Comprimidas',
+    '64 bits',
   ]);
   const factorial = pick(page, 'factorial');
   await expect(factorial).toHaveAttribute('aria-current', 'true');
@@ -161,6 +162,23 @@ test('el ejemplo de comprimidas cambia la ISA a RV32IMC y se ejecuta en todos lo
   await pick(page, 'bucles').click();
   await expect(page.locator('#isa')).toHaveValue('rv32imc');
   await expect(page.locator('#assembly-status')).toContainText('ensamblado');
+});
+
+test('el ejemplo de 64 bits cambia la ISA a RV64IM y escribe fib(90) entero', async ({ page }) => {
+  await open(page);
+  await page.locator('#examples-open').click();
+  await pick(page, 'rv64').click();
+  await expect(page.locator('#isa')).toHaveValue('rv64im');
+  await expect(page.locator('#assembly-status')).toContainText('ensamblado');
+  for (const model of ['un-ciclo', '5-etapas-forwarding', '2-vias']) {
+    await page.locator('#model').selectOption(model);
+    await page.locator('#run').click();
+    await expect(page.locator('#run-status')).toContainText('terminado con código 0');
+    // fib(90) pasa de 2^53: si algo lo convirtiera a `number` en el camino, saldría redondeado.
+    await expect(page.locator('#console-output')).toHaveText(
+      '2880067194370816120\n0x27f80ddaa1ba7878\n-1581614984\n2713352312',
+    );
+  }
 });
 
 for (const scheme of ['dark', 'light'] as const) {

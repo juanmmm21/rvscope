@@ -7,7 +7,7 @@ export interface ExampleInfo {
   readonly title: string;
   readonly summary: string;
   // ISA que necesita (id de `core.isas`); al cargarlo se elige. Sin ella vale la que haya, porque
-  // todo lo de RV32IM ensambla igual con C.
+  // todo lo de RV32IM ensambla y da lo mismo con C y en RV64.
   readonly isa?: string;
 }
 
@@ -56,6 +56,13 @@ export const EXAMPLE_INFO: readonly ExampleInfo[] = [
     summary:
       'Una suma con instrucciones de 2 bytes y de 4 mezcladas. Al cargarlo se pasa a RV32IMC.',
     isa: 'rv32imc',
+  },
+  {
+    id: 'rv64',
+    title: '64 bits',
+    summary:
+      'Fibonacci hasta fib(90), que no cabe en 32 bits: ld, sd, addw y lwu. Al cargarlo se pasa a RV64IM.',
+    isa: 'rv64im',
   },
 ];
 
