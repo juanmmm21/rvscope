@@ -69,6 +69,7 @@ const SECTIONS = [
   'Multiplicación (M)',
   'División (M)',
   'Sistema',
+  'Solo RV64',
   'Comprimidas (extensión C)',
   'Pseudoinstrucciones',
   'Directivas',
@@ -89,17 +90,27 @@ test('la chuleta trae todas las instrucciones, pseudoinstrucciones, ecalls y reg
 
   await expect(page.locator('#cheatsheet-nav a')).toHaveText(SECTIONS);
   await expect(page.locator('.cs-heading')).toHaveText(SECTIONS);
-  // RV32I (40) + M (8), cada una una sola vez.
+  // RV32I (40) + M (8) + las 17 que solo tiene RV64, cada una una sola vez.
   const instructions = page.locator('.cs-section[data-kind="instructions"] .cs-open .cs-mnemonic');
-  await expect(instructions).toHaveCount(48);
+  await expect(instructions).toHaveCount(65);
   const names = await instructions.allTextContents();
-  expect(new Set(names).size).toBe(48);
+  expect(new Set(names).size).toBe(65);
   for (const name of ['lui', 'jalr', 'sltiu', 'srai', 'mulhsu', 'remu', 'ecall', 'fence']) {
     expect(names, name).toContain(name);
   }
-  // Las 27 comprimidas de RV32C sin coma flotante.
-  await expect(page.locator('.cs-section[data-kind="compressed"] .cs-open')).toHaveCount(27);
-  await expect(page.locator('.cs-section[data-kind="pseudo"] .cs-entry')).toHaveCount(36);
+  for (const name of ['ld', 'sd', 'lwu', 'addiw', 'sraw', 'mulw', 'remuw']) {
+    expect(names, name).toContain(name);
+  }
+  // Las 27 comprimidas de RV32C sin coma flotante y las 7 que solo tiene RV64C.
+  const compressed = page.locator('.cs-section[data-kind="compressed"] .cs-open');
+  await expect(compressed).toHaveCount(34);
+  await expect(compressed.filter({ hasText: 'c.ldsp' }).locator('.cs-tag')).toHaveText(
+    'formato CI · RV64',
+  );
+  await expect(compressed.filter({ hasText: /^c\.jal\b(?!r)/u }).locator('.cs-tag')).toHaveText(
+    'formato CJ · RV32',
+  );
+  await expect(page.locator('.cs-section[data-kind="pseudo"] .cs-entry')).toHaveCount(41);
   await expect(page.locator('.cs-section[data-kind="directives"] .cs-entry')).toHaveCount(26);
   await expect(page.locator('.cs-registers tbody tr')).toHaveCount(32);
 
@@ -191,7 +202,7 @@ test('cada instrucción se despliega en su ficha con los campos de bits y un eje
   await open(page);
   await page.locator('#cheatsheet-toggle').click();
   const rows = page.locator('.cs-section[data-kind="instructions"] .cs-entry');
-  await expect(rows.locator('.cs-open')).toHaveCount(48);
+  await expect(rows.locator('.cs-open')).toHaveCount(65);
   await expect(page.locator('.cs-card:visible')).toHaveCount(0);
 
   const addi = page.locator('.cs-entry[data-instruction="addi"]');
@@ -288,9 +299,10 @@ test('el buscador filtra la chuleta sin tildes ni mayúsculas y lleva al resulta
   const status = page.locator('#cheatsheet-search-status');
   const visibleSections = page.locator('.cs-section:visible .cs-heading');
 
+  // `srai` y su pareja de RV64, `sraiw`.
   await search.fill('SRAI');
   await expect(page.locator('.cs-section[data-kind="instructions"] .cs-entry:visible')).toHaveCount(
-    1,
+    2,
   );
   await expect(page.locator('.cs-entry[data-instruction="srai"]')).toBeVisible();
   await expect(status).toContainText('coincidencia');
@@ -321,7 +333,7 @@ test('el buscador filtra la chuleta sin tildes ni mayúsculas y lleva al resulta
   // Las comprimidas, como grupo y por la instrucción a la que equivalen.
   await search.fill('comprimida');
   await expect(visibleSections).toHaveText(['Comprimidas (extensión C)']);
-  await expect(status).toHaveText('27 coincidencias');
+  await expect(status).toHaveText('34 coincidencias');
   await search.fill('extension c lw');
   await expect(
     page.locator('.cs-section[data-kind="compressed"] .cs-entry:visible .cs-open .cs-mnemonic'),
@@ -353,3 +365,31 @@ for (const scheme of ['dark', 'light'] as const) {
     await expectAccessible(page, 'buscador vacío con su texto de ayuda');
   });
 }
+
+test('las fichas dicen qué es de RV64 y cómo cambia la codificación', async ({ page }) => {
+  await open(page);
+  await page.locator('#cheatsheet-toggle').click();
+  await openCards(page, ['slli', 'addiw']);
+  const slli = page.locator('.cs-entry[data-instruction="slli"] .cs-card');
+  // Dos tablas: la de RV32 (shamt de 5 bits) y la de RV64 (funct6 y shamt de 6).
+  await expect(slli.locator('table')).toHaveCount(2);
+  await expect(slli.locator('.cs-variant')).toContainText('RV64');
+  await expect(slli.locator('table').nth(1).locator('thead th')).toHaveText([
+    'funct6 (fijo)',
+    'shamt',
+    'rs1',
+    'funct3 (fijo)',
+    'rd',
+    'opcode (fijo)',
+  ]);
+  const addiw = page.locator('.cs-entry[data-instruction="addiw"] .cs-card');
+  await expect(addiw.locator('table')).toHaveCount(1);
+  await expect(addiw.locator('.cs-note')).toContainText('base RV64I, solo RV64');
+
+  const search = page.locator('#cheatsheet-search');
+  await search.fill('rv64 pseudo');
+  await expect(
+    page.locator('.cs-section[data-kind="pseudo"] .cs-entry:visible .cs-mnemonic'),
+  ).toContainText(['sext.w']);
+  await expectAccessible(page, 'fichas de RV64');
+});

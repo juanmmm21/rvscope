@@ -162,7 +162,8 @@ function referenceEntry(entry: ReferenceEntry): HTMLElement {
       );
       break;
     case 'pseudo':
-      tag.textContent = 'pseudoinstrucción';
+      tag.textContent =
+        entry.info.base === 'rv64' ? 'pseudoinstrucción · solo RV64' : 'pseudoinstrucción';
       head.append(tag);
       element.append(head, summary, paragraph('rf-operation', `→ ${entry.info.expansion}`));
       break;

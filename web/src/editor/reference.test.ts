@@ -15,6 +15,8 @@ const LW: CheatInstruction = {
   operation: 'rd = mem32[rs1 + offset]',
   format: 'I',
   extension: 'I',
+  base: 'rv32',
+  rv64_fields: null,
   fields: [],
   example: 'lw a0, 0(sp)',
   example_word: null,
@@ -36,6 +38,9 @@ const SHEET: CheatSheet = {
       summary: 'Carga una palabra',
       expansion: "lw rd', uimm(rs1')",
       format: 'CL',
+      bases: 'both',
+      rv64_constraints: null,
+      rv64_fields: null,
       constraints: [],
       fields: [],
       example: 'c.lw a0, 4(a1)',
@@ -49,6 +54,7 @@ const SHEET: CheatSheet = {
       expansion: 'auipc…',
       summary: 'De una etiqueta',
       example: 'lw a0, label',
+      base: 'rv32',
     },
     {
       name: 'li',
@@ -56,6 +62,7 @@ const SHEET: CheatSheet = {
       expansion: 'addi rd, x0, imm',
       summary: 'Constante',
       example: 'li a0, 1',
+      base: 'rv32',
     },
   ],
   directives: [{ name: '.word', syntax: '.word valor', summary: 'Palabras', example: '.word 1' }],
@@ -138,6 +145,8 @@ describe('compressedFootnote', () => {
     if (lw === undefined) {
       throw new Error('falta c.lw');
     }
-    expect(compressedFootnote(lw)).toBe('Formato CL · extensión C, 2 bytes · con la ISA RV32IMC');
+    expect(compressedFootnote(lw)).toBe(
+      'Formato CL · extensión C, 2 bytes · con la ISA RV32IMC o RV64IMC',
+    );
   });
 });

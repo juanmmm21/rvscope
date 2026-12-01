@@ -121,6 +121,39 @@ export function syscallSignature(info: SyscallInfo): string {
   return parts.join(' · ');
 }
 
+// De dónde viene una instrucción, para el pie de su ficha: las de la base de 32 bits también
+// existen en RV64, así que solo se avisa de lo que no es de las dos.
+export function instructionOrigin(instruction: CheatInstruction): string {
+  if (instruction.base === 'rv64') {
+    return instruction.extension === 'M' ? 'extensión M, solo RV64' : 'base RV64I, solo RV64';
+  }
+  return instruction.extension === 'M' ? 'extensión M' : 'base RV32I';
+}
+
+// Con qué ISA se ensambla una comprimida.
+export function compressedIsas(instruction: CheatCompressed): string {
+  switch (instruction.bases) {
+    case 'both':
+      return 'con la ISA RV32IMC o RV64IMC';
+    case 'rv32_only':
+      return 'solo con la ISA RV32IMC';
+    case 'rv64_only':
+      return 'solo con la ISA RV64IMC';
+  }
+}
+
+// Marca corta junto al formato en la lista: nada si vale en las dos bases.
+export function compressedBaseTag(instruction: CheatCompressed): string | null {
+  switch (instruction.bases) {
+    case 'both':
+      return null;
+    case 'rv32_only':
+      return 'RV32';
+    case 'rv64_only':
+      return 'RV64';
+  }
+}
+
 // Las expansiones con alternativas vienen separadas por « · o bien · »: cada alternativa en su
 // línea se lee mejor que una sola línea larga.
 export function expansionLines(pseudo: PseudoInfo): string[] {
@@ -204,6 +237,7 @@ export function instructionSearchText(instruction: CheatInstruction): string {
       instruction.operation,
       `formato ${instruction.format}`,
       instruction.extension === 'M' ? 'extension m' : '',
+      instruction.base === 'rv64' ? 'rv64' : '',
     ].join('\n'),
   );
 }
@@ -219,12 +253,22 @@ export function compressedSearchText(instruction: CheatCompressed): string {
       ...instruction.constraints,
       `formato ${instruction.format}`,
       'comprimida extension c',
+      instruction.bases === 'rv32_only' ? 'rv32' : '',
+      instruction.bases === 'rv64_only' ? 'rv64' : '',
     ].join('\n'),
   );
 }
 
 export function pseudoSearchText(pseudo: PseudoInfo): string {
-  return foldText([pseudo.name, pseudo.syntax, pseudo.summary, pseudo.expansion].join('\n'));
+  return foldText(
+    [
+      pseudo.name,
+      pseudo.syntax,
+      pseudo.summary,
+      pseudo.expansion,
+      pseudo.base === 'rv64' ? 'rv64' : '',
+    ].join('\n'),
+  );
 }
 
 export function directiveSearchText(directive: DirectiveInfo): string {

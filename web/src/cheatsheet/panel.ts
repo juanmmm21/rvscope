@@ -8,7 +8,10 @@ import type {
 import { paperSheet } from './paper';
 import { renderPaper } from './paperView';
 import {
+  compressedBaseTag,
+  compressedIsas,
   compressedSearchText,
+  instructionOrigin,
   directiveSearchText,
   expansionLines,
   fieldCells,
@@ -321,9 +324,10 @@ function instructionEntry(instruction: CheatInstruction): HTMLElement {
 
 // Una comprimida enseña, en vez de la operación, la instrucción de 32 bits a la que equivale.
 function compressedEntry(instruction: CheatCompressed): HTMLElement {
+  const base = compressedBaseTag(instruction);
   return expandableEntry(
     instruction,
-    instruction.format,
+    base === null ? instruction.format : `${instruction.format} · ${base}`,
     [text(instruction.summary), code(`→ ${instruction.expansion}`, 'cs-operation')],
     compressedCard(instruction),
   );
@@ -362,31 +366,64 @@ function expandableEntry(
 }
 
 function instructionCard(instruction: CheatInstruction): HTMLElement {
-  const extension = instruction.extension === 'M' ? 'extensión M' : 'base RV32I';
+  const parts: HTMLElement[] = [fieldTable(instruction.name, instruction)];
+  if (instruction.rv64_fields !== null) {
+    parts.push(
+      rv64Heading('En RV64, el desplazamiento llega a 63: shamt tiene 6 bits'),
+      fieldTable(`${instruction.name} en RV64`, {
+        fields: instruction.rv64_fields,
+        example_word: null,
+      }),
+    );
+  }
   const note = document.createElement('p');
   note.className = 'cs-note';
-  note.textContent = `Formato ${instruction.format} · ${extension}. Sombreados, los campos fijos que identifican la instrucción; el resto lo pone el programa.`;
-  return card(instruction, [fieldTable(instruction.name, instruction), note]);
+  note.textContent = `Formato ${instruction.format} · ${instructionOrigin(instruction)}. Sombreados, los campos fijos que identifican la instrucción; el resto lo pone el programa.`;
+  parts.push(note);
+  return card(instruction, parts);
 }
 
 function compressedCard(instruction: CheatCompressed): HTMLElement {
   const parts: HTMLElement[] = [fieldTable(instruction.name, instruction)];
   if (instruction.constraints.length > 0) {
-    const list = document.createElement('ul');
-    list.className = 'cs-constraints';
-    list.setAttribute('aria-label', 'Restricciones');
-    for (const constraint of instruction.constraints) {
-      const item = document.createElement('li');
-      item.textContent = constraint;
-      list.append(item);
+    parts.push(constraintList(instruction.constraints));
+  }
+  if (instruction.rv64_fields !== null) {
+    parts.push(
+      rv64Heading('En RV64, el bit 12 deja de ser un cero fijo'),
+      fieldTable(`${instruction.name} en RV64`, {
+        fields: instruction.rv64_fields,
+        example_word: null,
+      }),
+    );
+    if (instruction.rv64_constraints !== null) {
+      parts.push(constraintList(instruction.rv64_constraints));
     }
-    parts.push(list);
   }
   const note = document.createElement('p');
   note.className = 'cs-note';
-  note.textContent = `Formato ${instruction.format} · extensión C, 2 bytes. Hace lo mismo que ${instruction.expansion}. Se ensambla con la ISA RV32IMC; sombreados, los campos fijos.`;
+  note.textContent = `Formato ${instruction.format} · extensión C, 2 bytes. Hace lo mismo que ${instruction.expansion}. Se ensambla ${compressedIsas(instruction)}; sombreados, los campos fijos.`;
   parts.push(note);
   return card(instruction, parts);
+}
+
+function constraintList(constraints: readonly string[]): HTMLElement {
+  const list = document.createElement('ul');
+  list.className = 'cs-constraints';
+  list.setAttribute('aria-label', 'Restricciones');
+  for (const constraint of constraints) {
+    const item = document.createElement('li');
+    item.textContent = constraint;
+    list.append(item);
+  }
+  return list;
+}
+
+function rv64Heading(content: string): HTMLElement {
+  const heading = document.createElement('p');
+  heading.className = 'cs-note cs-variant';
+  heading.textContent = content;
+  return heading;
 }
 
 function card(
@@ -478,10 +515,8 @@ function pseudoEntry(pseudo: PseudoInfo): HTMLElement {
     }
     expansion.append(code(`→ ${line}`, 'cs-operation'));
   });
-  const row = entry(syntaxCode(pseudo.name, pseudo.syntax), null, [
-    text(pseudo.summary),
-    expansion,
-  ]);
+  const summary = pseudo.base === 'rv64' ? `${pseudo.summary} · solo RV64` : pseudo.summary;
+  const row = entry(syntaxCode(pseudo.name, pseudo.syntax), null, [text(summary), expansion]);
   row.dataset.name = pseudo.name;
   return row;
 }

@@ -100,7 +100,15 @@ export type InstructionGroupId =
   | 'jump'
   | 'multiply'
   | 'divide'
-  | 'system';
+  | 'system'
+  | 'rv64';
+
+// Base más pequeña que tiene una instrucción o pseudoinstrucción.
+export type BaseId = 'rv32' | 'rv64';
+
+// Bases en que existe una comprimida: `c.jal` solo en RV32; las de doble palabra y las `*w`,
+// solo en RV64.
+export type CompressedBases = 'both' | 'rv32_only' | 'rv64_only';
 
 export type InstructionFormat = 'R' | 'I' | 'S' | 'B' | 'U' | 'J';
 
@@ -120,8 +128,11 @@ export interface CheatInstruction {
   readonly operation: string;
   readonly format: InstructionFormat;
   readonly extension: 'I' | 'M';
+  readonly base: BaseId;
   // Del bit 31 al 0, sin huecos.
   readonly fields: readonly EncodedField[];
+  // Campos en RV64 si cambian (`slli`, `srli` y `srai`, con `shamt` de 6 bits).
+  readonly rv64_fields: readonly EncodedField[] | null;
   readonly example: string;
   readonly example_word: number | null;
 }
@@ -136,9 +147,14 @@ export interface CheatCompressed {
   readonly summary: string;
   readonly expansion: string;
   readonly format: CompressedFormat;
+  readonly bases: CompressedBases;
+  // Restricciones y campos en su base: RV32 salvo las que solo existen en RV64.
   readonly constraints: readonly string[];
   // Del bit 15 al 0, sin huecos.
   readonly fields: readonly EncodedField[];
+  // En RV64, si cambian: el bit 12 de los desplazamientos pasa a ser `shamt[5]`.
+  readonly rv64_constraints: readonly string[] | null;
+  readonly rv64_fields: readonly EncodedField[] | null;
   readonly example: string;
   readonly example_word: number | null;
 }
@@ -155,6 +171,7 @@ export interface PseudoInfo {
   readonly expansion: string;
   readonly summary: string;
   readonly example: string;
+  readonly base: BaseId;
 }
 
 export interface DirectiveInfo {

@@ -8,7 +8,10 @@ import type {
   SyscallInfo,
 } from '../core';
 import {
+  compressedBaseTag,
+  compressedIsas,
   compressedSearchText,
+  instructionOrigin,
   directiveSearchText,
   expansionLines,
   fieldCells,
@@ -42,6 +45,9 @@ const C_ADDI: CheatCompressed = {
   summary: 'Suma a rd un inmediato de 6 bits',
   expansion: 'addi rd, rd, nzimm',
   format: 'CI',
+  bases: 'both',
+  rv64_constraints: null,
+  rv64_fields: null,
   constraints: ['rd/rs1 ≠ x0', 'nzimm: de -32 a 31, ≠ 0'],
   fields: [
     { name: 'funct3', high: 15, low: 13, value: 0 },
@@ -67,6 +73,8 @@ const SHEET: CheatSheet = {
           operation: 'rd = rs1 + rs2',
           format: 'R',
           extension: 'I',
+          base: 'rv32',
+          rv64_fields: null,
           fields: R_FIELDS(0),
           example: 'add a0, a0, a1',
           example_word: 0x00b50533,
@@ -84,6 +92,8 @@ const SHEET: CheatSheet = {
           operation: 'rd = (rs1 * rs2)[31:0]',
           format: 'R',
           extension: 'M',
+          base: 'rv32',
+          rv64_fields: null,
           fields: R_FIELDS(1),
           example: 'mul a0, a0, a1',
           example_word: 0x02b50533,
@@ -93,7 +103,14 @@ const SHEET: CheatSheet = {
   ],
   compressed: [C_ADDI],
   pseudo_instructions: [
-    { name: 'nop', syntax: 'nop', expansion: 'addi x0, x0, 0', summary: 'Nada', example: 'nop' },
+    {
+      name: 'nop',
+      syntax: 'nop',
+      expansion: 'addi x0, x0, 0',
+      summary: 'Nada',
+      example: 'nop',
+      base: 'rv32',
+    },
   ],
   directives: [{ name: '.text', syntax: '.text', summary: 'Código', example: '.text' }],
   syscalls: [
@@ -170,6 +187,7 @@ describe('expansionLines', () => {
     expansion: 'addi rd, x0, imm  ·  o bien  ·  lui rd, %hi(imm); addi rd, rd, %lo(imm)',
     summary: '',
     example: '',
+    base: 'rv32',
   };
 
   it('separa las alternativas', () => {
@@ -201,6 +219,8 @@ describe('fieldCells', () => {
     operation: 'rd = rs1 + imm',
     format: 'I',
     extension: 'I',
+    base: 'rv32',
+    rv64_fields: null,
     fields: [
       { name: 'imm[11:0]', high: 31, low: 20, value: null },
       { name: 'rs1', high: 19, low: 15, value: null },
@@ -338,5 +358,52 @@ describe('buscador', () => {
     expect(searchSummary(' xyz ', 0)).toBe('Nada coincide con «xyz»');
     expect(searchSummary('add', 1)).toBe('1 coincidencia');
     expect(searchSummary('a', 7)).toBe('7 coincidencias');
+  });
+});
+
+describe('bases', () => {
+  const mul = SHEET.groups[1]?.instructions[0];
+  const add = SHEET.groups[0]?.instructions[0];
+
+  it('dice de dónde viene cada instrucción', () => {
+    if (add === undefined || mul === undefined) {
+      throw new Error('faltan add y mul');
+    }
+    expect(instructionOrigin(add)).toBe('base RV32I');
+    expect(instructionOrigin(mul)).toBe('extensión M');
+    expect(instructionOrigin({ ...add, name: 'addw', base: 'rv64' })).toBe('base RV64I, solo RV64');
+    expect(instructionOrigin({ ...mul, name: 'mulw', base: 'rv64' })).toBe(
+      'extensión M, solo RV64',
+    );
+  });
+
+  it('marca las comprimidas que solo existen en una base', () => {
+    expect(compressedBaseTag(C_ADDI)).toBeNull();
+    expect(compressedIsas(C_ADDI)).toBe('con la ISA RV32IMC o RV64IMC');
+    const jal: CheatCompressed = { ...C_ADDI, name: 'c.jal', bases: 'rv32_only' };
+    expect(compressedBaseTag(jal)).toBe('RV32');
+    expect(compressedIsas(jal)).toBe('solo con la ISA RV32IMC');
+    const ld: CheatCompressed = { ...C_ADDI, name: 'c.ld', bases: 'rv64_only' };
+    expect(compressedBaseTag(ld)).toBe('RV64');
+    expect(compressedIsas(ld)).toBe('solo con la ISA RV64IMC');
+  });
+
+  it('el buscador encuentra lo de RV64 escribiendo «rv64»', () => {
+    if (add === undefined) {
+      throw new Error('falta add');
+    }
+    const terms = queryTerms('RV64');
+    expect(matchesTerms(instructionSearchText({ ...add, base: 'rv64' }), terms)).toBe(true);
+    expect(matchesTerms(instructionSearchText(add), terms)).toBe(false);
+    expect(matchesTerms(compressedSearchText({ ...C_ADDI, bases: 'rv64_only' }), terms)).toBe(true);
+    const sext: PseudoInfo = {
+      name: 'sext.w',
+      syntax: 'sext.w rd, rs',
+      expansion: 'addiw rd, rs, 0',
+      summary: 'Extiende el signo de la palabra baja',
+      example: 'sext.w a0, a1',
+      base: 'rv64',
+    };
+    expect(matchesTerms(pseudoSearchText(sext), terms)).toBe(true);
   });
 });

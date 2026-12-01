@@ -5,6 +5,7 @@ import type {
   DirectiveInfo,
   PseudoInfo,
 } from '../core';
+import { compressedIsas, instructionOrigin } from '../cheatsheet/sheet';
 
 // Ficha del editor: qué hay en la chuleta para la palabra que está en la posición de operación
 // de una sentencia. Los datos son los de `core.cheatSheet`; aquí solo se indexan y se localiza
@@ -96,10 +97,9 @@ export function lookupReference(index: ReferenceIndex, word: string): readonly R
 
 // Una línea con el formato y la extensión de una instrucción, para el pie de la ficha.
 export function instructionFootnote(info: CheatInstruction): string {
-  const extension = info.extension === 'M' ? 'extensión M' : 'base RV32I';
-  return `Formato ${info.format} · ${extension}`;
+  return `Formato ${info.format} · ${instructionOrigin(info)}`;
 }
 
 export function compressedFootnote(info: CheatCompressed): string {
-  return `Formato ${info.format} · extensión C, 2 bytes · con la ISA RV32IMC`;
+  return `Formato ${info.format} · extensión C, 2 bytes · ${compressedIsas(info)}`;
 }
