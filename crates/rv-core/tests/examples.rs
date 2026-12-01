@@ -65,6 +65,12 @@ const EXPECTATIONS: &[Expectation] = &[
         input: &[],
         output: "41\n82",
     },
+    Expectation {
+        file: "rv64.s",
+        isa: Isa::RV64IM,
+        input: &[],
+        output: "2880067194370816120\n0x27f80ddaa1ba7878\n-1581614984\n2713352312",
+    },
 ];
 
 const DEVICES_FILE: &str = "perifericos.s";
@@ -190,6 +196,30 @@ fn compressed_example_needs_extension_c() {
             .iter()
             .any(|entry| entry.compressed.is_none() && entry.address % 4 == 2)
     );
+}
+
+// En RV32 no ensambla (la web pasa a RV64IM al cargarlo), y lo que deja en la tabla son dobles
+// palabras de verdad: fib(90) ocupa los 8 bytes y su mitad alta no es cero.
+#[test]
+fn rv64_example_needs_rv64_and_fills_double_words() {
+    let source = source("rv64.s");
+    assert!(assemble(&source).is_err());
+    let program = program_with(&source, Isa::RV64IM);
+    let table = *program.labels.get("tabla").unwrap();
+    let mut machine = Model::SingleCycle.boot(&program).unwrap();
+    assert_eq!(
+        run_to_halt(&mut machine, &[], &mut CacheSystem::default()),
+        Trap::Exited { code: 0 }
+    );
+    let memory = &machine.state().memory;
+    let entry = |index: u32| {
+        let bytes: [u8; 8] = memory.peek(table + index * 8, 8).try_into().unwrap();
+        u64::from_le_bytes(bytes)
+    };
+    assert_eq!(entry(47), 2_971_215_073);
+    assert_eq!(entry(90), 2_880_067_194_370_816_120);
+    assert!(entry(90) >> 32 != 0);
+    assert!((2..=90).all(|i| entry(i) == entry(i - 1) + entry(i - 2)));
 }
 
 #[test]
