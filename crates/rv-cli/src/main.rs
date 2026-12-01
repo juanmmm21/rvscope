@@ -7,7 +7,9 @@ use std::io;
 use std::process::ExitCode;
 
 use rv_asm::{Layout, Program, assemble_with_isa};
-use rv_isa::{Base, Group, INSTRUCTIONS, Isa, PSEUDO_INSTRUCTIONS, RegisterStyle};
+use rv_isa::{
+    COMPRESSED_INSTRUCTIONS, Group, INSTRUCTIONS, Isa, PSEUDO_INSTRUCTIONS, RegisterStyle,
+};
 
 use run::{RunOptions, describe, run_program, word_hex};
 use rv_core::Model;
@@ -26,12 +28,13 @@ const USAGE: &str = "uso: rvscope <orden>
                         5-etapas-forwarding (adelanta resultados a EX; solo espera tras
                         una carga) o 2-vias (doble emisión en orden: hasta dos
                         instrucciones independientes por ciclo)
-      --isa <isa>       rv32im (por defecto) o rv32imc, que añade las instrucciones
-                        comprimidas de 16 bits (en todos los modelos)
+      --isa <isa>       rv32im (por defecto), rv32imc (añade las instrucciones
+                        comprimidas de 16 bits), rv64im (registros de 64 bits) o rv64imc;
+                        las cuatro en todos los modelos
       --trace           muestra cada instrucción retirada y lo que cambia
       --max-cycles <n>  tope de ciclos (por defecto 10000000)
       --numeric         registros como x0..x31 en vez de sus nombres del ABI
-  isa               lista las instrucciones y pseudoinstrucciones admitidas
+  isa [--isa <isa>] lista las instrucciones, comprimidas y pseudoinstrucciones de esa ISA
   version           muestra la versión";
 
 fn print_listing(program: &Program, source: &str) {
@@ -186,28 +189,51 @@ fn run_file(args: &[&str]) -> ExitCode {
     }
 }
 
-fn print_isa() {
+/// La ISA de `isa`: sin opciones, la de por defecto.
+fn parse_isa_args(args: &[&str]) -> Result<Isa, String> {
+    match args {
+        [] => Ok(Isa::default()),
+        ["--isa", rest @ ..] if rest.len() <= 1 => parse_isa(rest.first()),
+        [extra, ..] => Err(format!("sobra «{extra}»: isa solo admite --isa <isa>")),
+    }
+}
+
+/// Lo que se puede escribir con esa ISA, por grupos, como la chuleta de la web.
+fn isa_listing(isa: Isa) -> String {
+    let mut sections: Vec<(String, Vec<(String, &str)>)> = Vec::new();
     for group in Group::ALL {
-        // Las de RV64 no salen hasta que `--isa` admita una base de 64 bits.
-        let specs: Vec<_> = INSTRUCTIONS
+        let rows: Vec<_> = INSTRUCTIONS
             .iter()
-            .filter(|spec| spec.group == group && spec.available_in(Base::Rv32))
+            .filter(|spec| spec.group == group && spec.available_in(isa.base))
+            .map(|spec| (spec.syntax(), spec.summary))
             .collect();
-        if specs.is_empty() {
-            continue;
-        }
-        println!("{}", group.title());
-        for spec in specs {
-            println!("  {:<24} {}", spec.syntax(), spec.summary);
+        if !rows.is_empty() {
+            sections.push((group.title().to_owned(), rows));
         }
     }
-    println!("Pseudoinstrucciones");
-    for pseudo in PSEUDO_INSTRUCTIONS
+    if isa.compressed {
+        let rows = COMPRESSED_INSTRUCTIONS
+            .iter()
+            .filter(|spec| spec.available_in(isa.base))
+            .map(|spec| (spec.syntax(), spec.summary))
+            .collect();
+        sections.push(("Comprimidas (extensión C)".to_owned(), rows));
+    }
+    let pseudo = PSEUDO_INSTRUCTIONS
         .iter()
-        .filter(|pseudo| pseudo.available_in(Base::Rv32))
-    {
-        println!("  {:<24} {}", pseudo.syntax, pseudo.summary);
+        .filter(|pseudo| pseudo.available_in(isa.base))
+        .map(|pseudo| (pseudo.syntax.to_owned(), pseudo.summary))
+        .collect();
+    sections.push(("Pseudoinstrucciones".to_owned(), pseudo));
+    let mut text = String::new();
+    for (title, rows) in sections {
+        text.push_str(&title);
+        text.push('\n');
+        for (syntax, summary) in rows {
+            text.push_str(&format!("  {syntax:<24} {summary}\n"));
+        }
     }
+    text
 }
 
 fn main() -> ExitCode {
@@ -224,10 +250,16 @@ fn main() -> ExitCode {
         }
         ["asm", rest @ ..] => run_asm(rest),
         ["run", rest @ ..] => run_file(rest),
-        ["isa"] => {
-            print_isa();
-            ExitCode::SUCCESS
-        }
+        ["isa", rest @ ..] => match parse_isa_args(rest) {
+            Ok(isa) => {
+                print!("{}", isa_listing(isa));
+                ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("rvscope isa: {message}\n\n{USAGE}");
+                ExitCode::from(2)
+            }
+        },
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -268,6 +300,39 @@ mod tests {
         assert!(parse_run_args(&["a.s", "--cpu"]).is_err());
         assert!(parse_run_args(&["a.s", "--cpu", "turbo"]).is_err());
         assert_eq!(parse_run_args(&["a.s"]).unwrap().1, RunOptions::default());
+    }
+
+    #[test]
+    fn isa_listing_follows_the_chosen_isa() {
+        assert_eq!(parse_isa_args(&[]), Ok(Isa::RV32IM));
+        assert_eq!(parse_isa_args(&["--isa", "rv64imc"]), Ok(Isa::RV64IMC));
+        assert!(parse_isa_args(&["--isa"]).is_err());
+        assert!(parse_isa_args(&["--isa", "rv64im", "x"]).is_err());
+        assert!(parse_isa_args(&["todo"]).is_err());
+
+        let has = |text: &str, syntax: &str| {
+            text.lines()
+                .any(|line| line.starts_with(&format!("  {syntax} ")))
+        };
+        let rv32 = isa_listing(Isa::RV32IM);
+        assert!(has(&rv32, "add rd, rs1, rs2"));
+        assert!(!rv32.contains("Solo RV64") && !rv32.contains("Comprimidas"));
+        assert!(!has(&rv32, "sext.w rd, rs"));
+
+        let rv32c = isa_listing(Isa::RV32IMC);
+        assert!(has(&rv32c, "c.jal label"));
+        assert!(!has(&rv32c, "c.ld rd', uimm(rs1')"));
+
+        let rv64c = isa_listing(Isa::RV64IMC);
+        assert!(rv64c.contains("Solo RV64\n"));
+        assert!(has(&rv64c, "ld rd, offset(rs1)"));
+        assert!(has(&rv64c, "c.ld rd', uimm(rs1')"));
+        assert!(!has(&rv64c, "c.jal label"));
+        assert!(has(&rv64c, "sext.w rd, rs"));
+        // Los grupos de siempre primero; comprimidas y pseudo, al final y en ese orden.
+        let compressed = rv64c.find("Comprimidas").unwrap();
+        assert!(rv64c.find("Solo RV64").unwrap() < compressed);
+        assert!(compressed < rv64c.find("Pseudoinstrucciones").unwrap());
     }
 
     #[test]
