@@ -42,4 +42,21 @@ describe('listing beside the source', () => {
     });
     expect(rows.get(3)?.code).toBe('00150593');
   });
+
+  it('summarises the words of a long expansion so the instruction keeps its room', () => {
+    const rows = listingRows([
+      line(0, 0x123452b7, 4, 'lui t0, 0x12345', 'li'),
+      line(4, 0x6782829b, 4, 'addiw t0, t0, 1656', 'li'),
+      line(8, 0x00c29293, 4, 'slli t0, t0, 12', 'li'),
+      line(12, 0x9ab28293, 4, 'addi t0, t0, -1622', 'li'),
+      line(16, 0x00c29293, 4, 'slli t0, t0, 12', 'li'),
+    ]);
+    const row = rows.get(4);
+    expect(row?.code).toBe('123452b7 +4');
+    expect(row?.text).toBe(
+      'lui t0, 0x12345; addiw t0, t0, 1656; slli t0, t0, 12; addi t0, t0, -1622; slli t0, t0, 12',
+    );
+    expect(row?.detail.split('\n')).toHaveLength(5);
+    expect(row?.detail).toContain('0x00000010  00c29293  slli t0, t0, 12 (de li)');
+  });
 });

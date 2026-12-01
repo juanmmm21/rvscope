@@ -143,6 +143,18 @@ test('en RV64 los registros y la memoria guardan los 64 bits exactos', async ({ 
   await isa.selectOption('rv64im');
   await typeSource(page, RV64);
   await expect(page.locator('#assembly-status')).toContainText('ensamblado');
+  // El `li` de 64 bits son varias instrucciones: la fila resume sus palabras para que la
+  // instrucción no se salga por la derecha, y el título las lleva todas.
+  const liRow = page.locator('.listing-row').first();
+  await expect(liRow.locator('.listing-code')).toHaveText(/^[0-9a-f]{8} \+\d$/);
+  await expect(liRow).toHaveAttribute('title', /\(de li\)$/);
+  const listingBox = await page.locator('.listing').boundingBox();
+  const textBox = await liRow.locator('.listing-text').boundingBox();
+  expect(listingBox).not.toBeNull();
+  expect(textBox).not.toBeNull();
+  if (listingBox !== null && textBox !== null) {
+    expect(textBox.x).toBeLessThan(listingBox.x + listingBox.width - 40);
+  }
   await page.locator('#run').click();
   await expect(page.locator('#run-status')).toContainText('terminado con código 0');
 
